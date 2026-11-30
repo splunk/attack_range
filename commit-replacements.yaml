@@ -1,0 +1,9 @@
+# Values written into git for the listed fields. The working copy keeps its own values.
+# Add a field under set when another local value should stay out of the commit.
+files:
+  - path: templates/azure/ar_cisco_lab/ftd.server-binding.azure.yaml
+    set:
+      spec.azure.imageId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/images/providers/Microsoft.Compute/images/cisco-ftd
+  - path: templates/azure/ar_cisco_lab/fmc.server-binding.azure.yaml
+    set:
+      spec.azure.imageId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/images/providers/Microsoft.Compute/images/cisco-fmc
