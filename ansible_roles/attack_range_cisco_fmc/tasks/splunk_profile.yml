@@ -1,6 +1,7 @@
 ---
-# Integrations > Splunk (FMC 10+): send security events to a dedicated Splunk input.
-# The wizard requires a Host object, not a bare IP string.
+# Integrations > Splunk (FMC 10). The profile type is SyslogProfile.
+# Destination.tag is alphanumeric only, so FMC-EVENTS is sent as FMCEVENTS.
+# Security events are sourced from the FTD and leave by the management interface.
 - name: List Splunk integration profiles
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/integration/splunk/profiles?limit=1000&expanded=true"
@@ -65,6 +66,17 @@
     ar_cisco_fmc_splunk_host_id: "{{ ar_cisco_fmc_host_create.json.id | default((ar_cisco_fmc_host_items | selectattr('name', 'equalto', ar_cisco_fmc_splunk_host_object_name) | map(attribute='id') | list | first) | default('')) }}"
   when: ar_cisco_fmc_hosts is not skipped
 
+- name: Fail when the Splunk host object is missing
+  ansible.builtin.fail:
+    msg: "FMC did not return a host object named {{ ar_cisco_fmc_splunk_host_object_name }} for {{ ar_cisco_fmc_syslog_host }}."
+  when:
+    - ar_cisco_fmc_hosts is not skipped
+    - ar_cisco_fmc_splunk_host_id | default('') | length == 0
+
+- name: Prepare the Splunk profile tag
+  ansible.builtin.set_fact:
+    ar_cisco_fmc_splunk_tag_safe: "{{ ar_cisco_fmc_splunk_tag | regex_replace('[^A-Za-z0-9]', '') }}"
+
 - name: Create Integrations/Splunk profile for event syslog
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/integration/splunk/profiles"
@@ -74,23 +86,49 @@
       Content-Type: application/json
     body_format: json
     body:
-      type: SplunkProfile
+      type: SyslogProfile
       name: "{{ ar_cisco_fmc_splunk_profile_name }}"
       destination:
         host:
-          id: "{{ ar_cisco_fmc_splunk_host_id }}"
-          type: Host
-          name: "{{ ar_cisco_fmc_splunk_host_object_name }}"
-          value: "{{ ar_cisco_fmc_syslog_host }}"
+          object:
+            type: Host
+            id: "{{ ar_cisco_fmc_splunk_host_id }}"
+            name: "{{ ar_cisco_fmc_splunk_host_object_name }}"
         protocol: "{{ ar_cisco_fmc_splunk_protocol }}"
         port: "{{ ar_cisco_fmc_splunk_port | int }}"
+        facility: "{{ ar_cisco_fmc_splunk_facility }}"
+        severity: "{{ ar_cisco_fmc_splunk_severity }}"
+        tag: "{{ ar_cisco_fmc_splunk_tag_safe }}"
       eventSelection:
-        eventTypes: "{{ ar_cisco_fmc_splunk_event_types }}"
+        connection:
+          enabled: true
+          subtype: ALL
+          source: FTD
+        intrusion:
+          enabled: true
+          source: FTD
+        file:
+          enabled: true
+          source: FTD
+        intrusionPacket:
+          enabled: true
+          source: FTD
+        malware:
+          enabled: true
+          source: FMC
+        discovery:
+          enabled: true
+          source: FMC
+        correlation:
+          enabled: true
+          source: FMC
+        userActivity:
+          enabled: true
+          source: FMC
       sourceSelection:
-        sendEventsUsingManagementInterface: true
-        devices: "{{ [{'id': ar_cisco_fmc_device_id, 'type': 'Device', 'name': ar_cisco_fmc_ftd_name}] if ar_cisco_fmc_device_id | default('') | length > 0 else [] }}"
+        interfaceChoice: Management
     validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
-    status_code: [201, 202, 400, 422]
+    status_code: [201, 202]
     timeout: 60
   register: ar_cisco_fmc_splunk_profile_create
   when:
@@ -98,55 +136,54 @@
     - ar_cisco_fmc_splunk_host_id | default('') | length > 0
     - ar_cisco_fmc_splunk_profile_items | selectattr('name', 'equalto', ar_cisco_fmc_splunk_profile_name) | list | length == 0
 
-- name: Create Integrations/Splunk profile with flattened destination
-  ansible.builtin.uri:
-    url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/integration/splunk/profiles"
-    method: POST
-    headers:
-      X-auth-access-token: "{{ ar_cisco_fmc_token }}"
-      Content-Type: application/json
-    body_format: json
-    body:
-      type: SplunkProfile
-      name: "{{ ar_cisco_fmc_splunk_profile_name }}"
-      destination:
-        id: "{{ ar_cisco_fmc_splunk_host_id }}"
-        type: Host
-        name: "{{ ar_cisco_fmc_splunk_host_object_name }}"
-        value: "{{ ar_cisco_fmc_syslog_host }}"
-        protocol: "{{ ar_cisco_fmc_splunk_protocol }}"
-        port: "{{ ar_cisco_fmc_splunk_port | int }}"
-      eventSelection: "{{ ar_cisco_fmc_splunk_event_types }}"
-      sourceSelection:
-        sendEventsUsingManagementInterface: true
-        useManagementInterface: true
-        devices: "{{ [{'id': ar_cisco_fmc_device_id, 'type': 'Device', 'name': ar_cisco_fmc_ftd_name}] if ar_cisco_fmc_device_id | default('') | length > 0 else [] }}"
-    validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
-    status_code: [201, 202, 400, 422]
-    timeout: 60
-  register: ar_cisco_fmc_splunk_profile_create
-  when:
-    - ar_cisco_fmc_splunk_profile_create is defined
-    - ar_cisco_fmc_splunk_profile_create is not skipped
-    - ar_cisco_fmc_splunk_profile_create.status | default(0) == 422
-
 - name: Report Splunk profile result
   ansible.builtin.debug:
     msg: >-
       {{
-        'Splunk integration profile already exists.'
+        'Splunk integration profile ' ~ ar_cisco_fmc_splunk_profile_name ~ ' already exists.'
         if (ar_cisco_fmc_splunk_profile_items | selectattr('name', 'equalto', ar_cisco_fmc_splunk_profile_name) | list | length > 0)
         else (
           'Created Integrations/Splunk profile ' ~ ar_cisco_fmc_splunk_profile_name
           ~ ' -> ' ~ ar_cisco_fmc_syslog_host ~ ':' ~ (ar_cisco_fmc_splunk_port | string)
-          if (ar_cisco_fmc_splunk_profile_create.status | default(0) in [201, 202])
-          else (
-            'Could not auto-create Integrations/Splunk profile (HTTP '
-            ~ (ar_cisco_fmc_splunk_profile_create.status | default(ar_cisco_fmc_splunk_profiles.status) | string)
-            ~ '). Finish Integrations > Splunk: host object splunk (10.0.2.10), UDP '
-            ~ (ar_cisco_fmc_splunk_port | string)
-            ~ ', use management interface, then Deploy. '
-            ~ (ar_cisco_fmc_splunk_profile_create.json | default(ar_cisco_fmc_splunk_profile_create.body | default({})))
-          )
+          ~ ' tag ' ~ ar_cisco_fmc_splunk_tag_safe
         )
       }}
+
+- name: Remember that a Splunk profile is available
+  ansible.builtin.set_fact:
+    ar_cisco_fmc_splunk_ready: >-
+      {{
+        (ar_cisco_fmc_splunk_profile_items | selectattr('name', 'equalto', ar_cisco_fmc_splunk_profile_name) | list | length > 0)
+        or (ar_cisco_fmc_splunk_profile_create.status | default(0) in [201, 202])
+      }}
+
+- name: Read access policy logging settings after the Splunk profile
+  ansible.builtin.uri:
+    url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/policy/accesspolicies/{{ ar_cisco_fmc_policy_id }}/loggingsettings?expanded=true"
+    method: GET
+    headers:
+      X-auth-access-token: "{{ ar_cisco_fmc_token }}"
+    validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
+    status_code: 200
+    timeout: 30
+  register: ar_cisco_fmc_logging_after_profile
+  when:
+    - ar_cisco_fmc_splunk_ready | bool
+    - ar_cisco_fmc_policy_id | default('') | length > 0
+
+- name: Enable Splunk logging now that a profile exists
+  ansible.builtin.uri:
+    url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/policy/accesspolicies/{{ ar_cisco_fmc_policy_id }}/loggingsettings/{{ item.id }}"
+    method: PUT
+    headers:
+      X-auth-access-token: "{{ ar_cisco_fmc_token }}"
+      Content-Type: application/json
+    body_format: json
+    body: "{{ item | dict2items | rejectattr('key', 'in', ['metadata', 'links']) | list | items2dict | combine({'enableSplunk': true}) }}"
+    validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
+    status_code: [200, 204]
+    timeout: 60
+  loop: "{{ (ar_cisco_fmc_logging_after_profile.json | default({}) | dict2items | selectattr('key', 'equalto', 'items') | map(attribute='value') | list | first) | default([]) }}"
+  when:
+    - ar_cisco_fmc_logging_after_profile is not skipped
+    - not (item.enableSplunk | default(false) | bool)

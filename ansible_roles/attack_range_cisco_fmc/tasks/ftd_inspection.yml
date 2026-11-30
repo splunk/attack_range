@@ -94,6 +94,8 @@
     validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
     status_code: [200, 204, 400, 422]
     timeout: 60
+  register: ar_cisco_fmc_zone_put
+  failed_when: ar_cisco_fmc_zone_put.status | default(0) not in [200, 204]
   loop:
     - name: "{{ ar_cisco_fmc_ftd_outside_interface }}"
       ifname: "{{ ar_cisco_fmc_ftd_outside_ifname }}"

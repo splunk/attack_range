@@ -161,7 +161,7 @@
     ar_cisco_fmc_logging_items: "{{ (ar_cisco_fmc_logging.json | default({}) | dict2items | selectattr('key', 'equalto', 'items') | map(attribute='value') | list | first) | default([]) }}"
   when: ar_cisco_fmc_logging is not skipped
 
-- name: Disable Splunk logging until an Integrations/Splunk profile exists
+- name: Disable Splunk logging until the Integrations/Splunk profile is created
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/policy/accesspolicies/{{ ar_cisco_fmc_policy_id }}/loggingsettings/{{ item.id }}"
     method: PUT
