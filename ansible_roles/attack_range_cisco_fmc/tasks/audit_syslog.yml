@@ -1,6 +1,9 @@
 ---
 # System > Configuration > Audit Log is not in the FMC 10 REST catalog.
 # The UI saves it through /auth/login and /pjb.cgi.
+# The token API can answer before the UI service on 127.0.0.1:8080 is listening.
+# Apache then returns 503 for /auth/login. Keep the password out of the log and
+# record only the HTTP status for the failure message.
 - name: Log in to the FMC UI
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/auth/login"
@@ -10,11 +13,25 @@
       username: "{{ ar_cisco_fmc_user }}"
       password: "{{ ar_cisco_fmc_password }}"
     validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
-    status_code: [200, 400]
+    status_code: [200, 400, 401, 500, 502, 503]
+    follow_redirects: none
     timeout: 30
     use_netrc: false
   register: ar_cisco_fmc_ui_login
+  until: ar_cisco_fmc_ui_login.status | default(0) in [200, 400, 401]
+  retries: 30
+  delay: 10
   no_log: true
+
+- name: Record the FMC UI login status
+  ansible.builtin.set_fact:
+    ar_cisco_fmc_ui_login_status: "{{ ar_cisco_fmc_ui_login.status | default(0) }}"
+  no_log: true
+
+- name: Fail when FMC UI login was rejected
+  ansible.builtin.fail:
+    msg: "FMC UI login was rejected (HTTP {{ ar_cisco_fmc_ui_login_status }})."
+  when: ar_cisco_fmc_ui_login_status | int == 401
 
 - name: Replace an existing FMC UI session and log in
   ansible.builtin.uri:
@@ -26,10 +43,14 @@
       password: "{{ ar_cisco_fmc_password }}"
       endSession: "1"
     validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
-    status_code: 200
+    status_code: [200, 500, 502, 503]
+    follow_redirects: none
     timeout: 30
     use_netrc: false
   register: ar_cisco_fmc_ui_login_retry
+  until: ar_cisco_fmc_ui_login_retry.status | default(0) == 200
+  retries: 30
+  delay: 10
   no_log: true
   when: ar_cisco_fmc_ui_login.json.error | default('') == 'session-exists'
 
