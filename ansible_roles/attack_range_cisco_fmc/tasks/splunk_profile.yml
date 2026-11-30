@@ -77,6 +77,8 @@
   ansible.builtin.set_fact:
     ar_cisco_fmc_splunk_tag_safe: "{{ ar_cisco_fmc_splunk_tag | regex_replace('[^A-Za-z0-9]', '') }}"
 
+# One Jinja expression so port stays a JSON number. A YAML value of
+# "{{ port | int }}" is sent as a string, which FMC rejects with HTTP 422.
 - name: Create Integrations/Splunk profile for event syslog
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/integration/splunk/profiles"
@@ -85,56 +87,57 @@
       X-auth-access-token: "{{ ar_cisco_fmc_token }}"
       Content-Type: application/json
     body_format: json
-    body:
-      type: SyslogProfile
-      name: "{{ ar_cisco_fmc_splunk_profile_name }}"
-      destination:
-        host:
-          object:
-            type: Host
-            id: "{{ ar_cisco_fmc_splunk_host_id }}"
-            name: "{{ ar_cisco_fmc_splunk_host_object_name }}"
-        protocol: "{{ ar_cisco_fmc_splunk_protocol }}"
-        port: "{{ ar_cisco_fmc_splunk_port | int }}"
-        facility: "{{ ar_cisco_fmc_splunk_facility }}"
-        severity: "{{ ar_cisco_fmc_splunk_severity }}"
-        tag: "{{ ar_cisco_fmc_splunk_tag_safe }}"
-      eventSelection:
-        connection:
-          enabled: true
-          subtype: ALL
-          source: FTD
-        intrusion:
-          enabled: true
-          source: FTD
-        file:
-          enabled: true
-          source: FTD
-        intrusionPacket:
-          enabled: true
-          source: FTD
-        malware:
-          enabled: true
-          source: FMC
-        discovery:
-          enabled: true
-          source: FMC
-        correlation:
-          enabled: true
-          source: FMC
-        userActivity:
-          enabled: true
-          source: FMC
-      sourceSelection:
-        interfaceChoice: Management
+    body: >-
+      {{
+        {
+          'type': 'SyslogProfile',
+          'name': ar_cisco_fmc_splunk_profile_name,
+          'destination': {
+            'host': {
+              'object': {
+                'type': 'Host',
+                'id': ar_cisco_fmc_splunk_host_id,
+                'name': ar_cisco_fmc_splunk_host_object_name
+              }
+            },
+            'protocol': ar_cisco_fmc_splunk_protocol,
+            'port': ar_cisco_fmc_splunk_port | int,
+            'facility': ar_cisco_fmc_splunk_facility,
+            'severity': ar_cisco_fmc_splunk_severity,
+            'tag': ar_cisco_fmc_splunk_tag_safe
+          },
+          'eventSelection': {
+            'connection': {'enabled': true, 'subtype': 'ALL', 'source': 'FTD'},
+            'intrusion': {'enabled': true, 'source': 'FTD'},
+            'file': {'enabled': true, 'source': 'FTD'},
+            'intrusionPacket': {'enabled': true, 'source': 'FTD'},
+            'malware': {'enabled': true, 'source': 'FMC'},
+            'discovery': {'enabled': true, 'source': 'FMC'},
+            'correlation': {'enabled': true, 'source': 'FMC'},
+            'userActivity': {'enabled': true, 'source': 'FMC'}
+          },
+          'sourceSelection': {'interfaceChoice': 'Management'}
+        } | to_json
+      }}
     validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
-    status_code: [201, 202]
+    status_code: [201, 202, 400, 422]
+    return_content: true
     timeout: 60
   register: ar_cisco_fmc_splunk_profile_create
   when:
     - ar_cisco_fmc_splunk_profiles.status | default(0) == 200
     - ar_cisco_fmc_splunk_host_id | default('') | length > 0
     - ar_cisco_fmc_splunk_profile_items | selectattr('name', 'equalto', ar_cisco_fmc_splunk_profile_name) | list | length == 0
+
+- name: Fail when the Splunk profile was rejected
+  ansible.builtin.fail:
+    msg: >-
+      FMC rejected Integrations/Splunk profile {{ ar_cisco_fmc_splunk_profile_name }}
+      (HTTP {{ ar_cisco_fmc_splunk_profile_create.status }}):
+      {{ ar_cisco_fmc_splunk_profile_create.content | default(ar_cisco_fmc_splunk_profile_create.json | default('')) }}
+  when:
+    - ar_cisco_fmc_splunk_profile_create is not skipped
+    - ar_cisco_fmc_splunk_profile_create.status | default(0) not in [201, 202]
 
 - name: Report Splunk profile result
   ansible.builtin.debug:
