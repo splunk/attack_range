@@ -11,14 +11,14 @@ spec:
   interfaces:
     - name: mgmt
       segment: mgmt
-      address: 10.0.2.10
+      address: 10.0.2.21
     - name: diag
       segment: diag
-      address: 10.0.3.10
+      address: 10.0.3.21
     - name: outside
       segment: outside
-      address: 10.0.4.10
+      address: 10.0.4.21
       public: true
     - name: inside
       segment: inside
-      address: 10.0.5.10
+      address: 10.0.5.21

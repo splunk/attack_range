@@ -53,6 +53,7 @@ class AzureRenderer(Renderer):
         self._network(doc, cyber_range, binding)
         self._subnet_security(doc, cyber_range)
         self._nat_gateways(doc, cyber_range, binding)
+        self._routes(doc, cyber_range)
 
         servers: dict[str, Any] = {}
         for server in cyber_range.servers:
@@ -153,6 +154,31 @@ class AzureRenderer(Renderer):
                 "nat_gateway_id": ref("azurerm_nat_gateway", tf_name(gateway_name), "id"),
             })
 
+    def _routes(self, doc: TerraformDocument, cyber_range: CyberRange) -> None:
+        """One route table per segment that steers prefixes to an appliance."""
+        grouped: dict[str, list[dict[str, str]]] = {}
+        for route in cyber_range.network.spec.routes:
+            name = "default" if str(route.prefix) == "0.0.0.0/0" else tf_name(str(route.prefix))
+            grouped.setdefault(route.from_, []).append({
+                "name": name,
+                "address_prefix": str(route.prefix),
+                "next_hop_type": "VirtualAppliance",
+                "next_hop_in_ip_address": str(route.via),
+            })
+        for segment, routes in grouped.items():
+            table = tf_name(segment)
+            doc.add_resource("azurerm_route_table", table, {
+                "name": cloud_name(cyber_range, f"{segment}-rt", limit=80),
+                "location": cyber_range.location,
+                "resource_group_name": self._group_name(),
+                "route": routes,
+                "tags": self._tags(cyber_range),
+            })
+            doc.add_resource("azurerm_subnet_route_table_association", table, {
+                "subnet_id": ref("azurerm_subnet", table, "id"),
+                "route_table_id": ref("azurerm_route_table", table, "id"),
+            })
+
     def _filter_rules(self, cyber_range: CyberRange, filter_names: list[str]) -> list[dict[str, Any]]:
         """NSG rules for an allow-list of filters, closed by deny-all rules in both directions."""
         rules: list[dict[str, Any]] = []
@@ -225,6 +251,7 @@ class AzureRenderer(Renderer):
 
         nic_ids: list[str] = []
         public_ip: Optional[str] = None
+        next_hops = {route.via for route in cyber_range.network.spec.routes}
         for interface in server.spec.interfaces:
             nic = tf_name(name, interface.name)
             ip_configuration: dict[str, Any] = {
@@ -247,13 +274,16 @@ class AzureRenderer(Renderer):
                 ip_configuration["public_ip_address_id"] = ref("azurerm_public_ip", nic, "id")
                 if public_ip is None:
                     public_ip = ref("azurerm_public_ip", nic, "ip_address")
-            doc.add_resource("azurerm_network_interface", nic, {
+            nic_body: dict[str, Any] = {
                 "name": cloud_name(cyber_range, f"{name}-{interface.name}", limit=80),
                 "location": cyber_range.location,
                 "resource_group_name": group_name,
                 "ip_configuration": [ip_configuration],
                 "tags": self._tags(cyber_range),
-            })
+            }
+            if len(server.spec.interfaces) > 1 or interface.address in next_hops:
+                nic_body["ip_forwarding_enabled"] = True
+            doc.add_resource("azurerm_network_interface", nic, nic_body)
             nic_ids.append(ref("azurerm_network_interface", nic, "id"))
             self._interface_security(
                 doc, cyber_range, network, settings.network_security_group, nic, f"{name}-{interface.name}", interface

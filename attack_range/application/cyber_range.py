@@ -159,6 +159,16 @@ def _check_servers(network: Network, servers: list[Server]) -> None:
                         f"is outside segment '{interface.segment}' {cidr}"
                     )
 
+    addresses = {
+        interface.address
+        for server in servers
+        for interface in server.spec.interfaces
+        if interface.address != "auto"
+    }
+    for route in network.spec.routes:
+        if route.via not in addresses:
+            raise CyberRangeError(f"route from '{route.from_}' via {route.via} is not a server interface")
+
 
 def _bind_servers(
     servers: list[Server], server_bindings: list[ServerBinding], provider: Provider

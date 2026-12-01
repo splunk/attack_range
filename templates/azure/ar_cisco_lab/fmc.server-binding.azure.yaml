@@ -1,0 +1,18 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: fmc-azure
+spec:
+  server: fmc
+  provider: azure
+  location: westeurope
+  realize:
+    server: virtual-machine
+    interface: network-interface
+    public: public-ip
+  azure:
+    size: Standard_D16s_v5
+    imageId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/images/providers/Microsoft.Compute/images/cisco-fmc
+    osDisk:
+      sizeGiB: 250
+      storageAccountType: StandardSSD_LRS

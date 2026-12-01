@@ -12,6 +12,7 @@ class AttackRangeHome:
     """Paths of the home folder.
 
     config.yaml                  user name and password, asked for on first use
+    images.yaml                  managed images created by `upload`
     ranges/<id>/range.yaml       state record
     ranges/<id>/documents/       copy of the template
     ranges/<id>/keys/            SSH key pair used by AWS servers and the WireGuard gateway
@@ -32,6 +33,10 @@ class AttackRangeHome:
     @property
     def config_file(self) -> Path:
         return self.root / "config.yaml"
+
+    @property
+    def images_file(self) -> Path:
+        return self.root / "images.yaml"
 
     @property
     def ranges_dir(self) -> Path:

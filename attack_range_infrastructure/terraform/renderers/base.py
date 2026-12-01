@@ -159,6 +159,15 @@ class Renderer(ABC):
         ]
 
     @staticmethod
+    def route_interface(cyber_range: CyberRange, address: object) -> tuple[str, str]:
+        """Server and interface that own a route's next-hop address."""
+        for server in cyber_range.servers:
+            for interface in server.spec.interfaces:
+                if interface.address == address:
+                    return server.metadata.name, interface.name
+        raise RenderError(f"route via {address} is not a server interface")
+
+    @staticmethod
     def tags(cyber_range: CyberRange, name: str) -> dict[str, str]:
         return {"Name": cloud_name(cyber_range, name, limit=256), "attack-range": cyber_range.name}
 

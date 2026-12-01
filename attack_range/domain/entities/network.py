@@ -1,6 +1,6 @@
 """Network document: address space, zones, segments, gateways, reachability, perimeter, and filters."""
 
-from ipaddress import IPv4Network
+from ipaddress import IPv4Address, IPv4Network
 from typing import Annotated, Literal, Optional, Union
 
 from pydantic import AfterValidator, Field, model_validator
@@ -73,6 +73,18 @@ class Reachability(SpecModel):
     via: Name
 
 
+class Route(SpecModel):
+    """Steers a prefix from a segment to an appliance address.
+
+    The next hop is a server interface. The fabric keeps every other prefix on its
+    own route, so traffic inside the address space stays direct unless a route names it.
+    """
+
+    from_: Name = Field(alias="from")
+    prefix: IPv4Network
+    via: IPv4Address
+
+
 class Perimeter(SpecModel):
     """Outside source prefixes that may enter internet-exposed segments."""
 
@@ -141,6 +153,7 @@ class NetworkSpec(SpecModel):
     segments: list[Segment] = Field(min_length=1)
     gateways: list[Gateway] = Field(default_factory=list)
     reachability: list[Reachability] = Field(default_factory=list)
+    routes: list[Route] = Field(default_factory=list)
     perimeter: Optional[Perimeter] = None
     filters: list[Filter] = Field(default_factory=list)
 
@@ -212,6 +225,7 @@ class NetworkSpec(SpecModel):
         self.segment_cidrs()
         self._check_gateways(segment_names)
         self._check_reachability(segment_names)
+        self._check_routes()
         self._check_perimeter()
         return self
 
@@ -251,6 +265,32 @@ class NetworkSpec(SpecModel):
                 raise ValueError(f"reachability from '{entry.from_}' needs an internet gateway attached to it")
             if exposure == "private" and not (isinstance(gateway, NatGateway) and entry.from_ in gateway.serves):
                 raise ValueError(f"reachability from '{entry.from_}' needs a nat gateway that serves it")
+
+    def _check_routes(self) -> None:
+        cidrs = self.segment_cidrs()
+        seen: set[tuple[str, str]] = set()
+        for route in self.routes:
+            if route.from_ not in cidrs:
+                raise ValueError(f"route names unknown segment '{route.from_}'")
+            key = (route.from_, str(route.prefix))
+            if key in seen:
+                raise ValueError(f"duplicate route from '{route.from_}' for {route.prefix}")
+            seen.add(key)
+            owner = next((name for name, cidr in cidrs.items() if route.via in cidr.hosts()), None)
+            if owner is None:
+                raise ValueError(
+                    f"route from '{route.from_}' via {route.via} is not a host address in this network"
+                )
+            if route.via == next(cidrs[owner].hosts()):
+                raise ValueError(
+                    f"route from '{route.from_}' via {route.via} uses the router of segment '{owner}'"
+                )
+            if route.prefix != IPv4Network("0.0.0.0/0"):
+                continue
+            if any(gateway.type == "internet" and gateway.attach == route.from_ for gateway in self.gateways):
+                raise ValueError(f"segment '{route.from_}' already has an internet gateway for {route.prefix}")
+            if any(entry.from_ == route.from_ for entry in self.reachability):
+                raise ValueError(f"segment '{route.from_}' already reaches the internet through a gateway")
 
     def _check_perimeter(self) -> None:
         if self.perimeter is None:

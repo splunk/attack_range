@@ -10,19 +10,24 @@ from attack_range.use_cases.list_ranges import ListRanges
 from attack_range.use_cases.plan import Plan
 from attack_range.use_cases.prune_ranges import PruneRanges
 from attack_range.use_cases.update import Update
+from attack_range.use_cases.delete_image import DeleteUploadedImage
+from attack_range.use_cases.list_images import ListUploadedImages
 from attack_range.use_cases.upload_image import UploadImage
-from attack_range_infrastructure.azure_images import AzureCliImageUploader
+from attack_range_infrastructure.azure_images import AzureCliImageDeleter, AzureCliImageUploader
 from attack_range_infrastructure.guests import AnsibleGuestProvisioner
 from attack_range_infrastructure.storage import (
     AttackRangeHome,
     FileCyberRangeRepository,
+    FileImageCatalog,
     FileRangeDocuments,
     YamlRangeStore,
 )
 from attack_range_infrastructure.terraform import TerraformProvisioner
 from cli.operator import CliOperator
 from cli.presenter import (
+    CliDeleteImagePresenter,
     CliGetPresenter,
+    CliImageListPresenter,
     CliListPresenter,
     CliProvisionLog,
     CliProvisionPresenter,
@@ -103,11 +108,27 @@ class Container(containers.DeclarativeContainer):
         store=range_store,
     )
     upload_output_boundary = providers.Singleton(CliUploadPresenter)
+    image_catalog = providers.Singleton(FileImageCatalog, home=home)
     image_uploader = providers.Factory(AzureCliImageUploader, log=log)
     upload_factory = providers.Factory(
         UploadImage,
         output_boundary=upload_output_boundary,
         uploader=image_uploader,
+        catalog=image_catalog,
+    )
+    list_images_output_boundary = providers.Singleton(CliImageListPresenter)
+    list_images_factory = providers.Factory(
+        ListUploadedImages,
+        output_boundary=list_images_output_boundary,
+        catalog=image_catalog,
+    )
+    delete_image_output_boundary = providers.Singleton(CliDeleteImagePresenter)
+    image_deleter = providers.Factory(AzureCliImageDeleter, log=log)
+    delete_image_factory = providers.Factory(
+        DeleteUploadedImage,
+        output_boundary=delete_image_output_boundary,
+        catalog=image_catalog,
+        deleter=image_deleter,
     )
     prune_output_boundary = providers.Singleton(CliPrunePresenter)
     prune_factory = providers.Factory(

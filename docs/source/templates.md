@@ -81,11 +81,7 @@ The AWS account must already be subscribed to the Cisco FMCv and FTDv BYOL Marke
 - FMC: `https://10.0.2.20` (admin / `attack_range_password`)
 - Windows RDP: `10.0.5.11` (Administrator / `attack_range_password`)
 
-**Logging to Splunk is not configured automatically.** Splunk is built first with syslog listeners (UDP/TCP **514** for FMC audit, sourcetype `cisco:fmc:audit`; UDP/TCP **1514** for FTD events, sourcetype `cisco:ftd:syslog`) and the Cisco Security Cloud TA. After the range is **running**, send FMC/FTD logs to Splunk in the FMC GUI:
-
-1. Open **System > Configuration > Audit Log**. Enable syslog to Splunk at `10.0.2.10` UDP **514** (facility AUDIT, tag `FMC-AUDIT-LOG`).
-2. Open **Integrations > Splunk** and create a profile that sends events to `10.0.2.10` UDP **1514**.
-3. **Deploy** the changes to FTD.
+Splunk is built first with syslog listeners (UDP/TCP **514** for FMC audit, sourcetype `cisco:fmc:audit`; UDP/TCP **1514** for FTD events, sourcetype `cisco:ftd:syslog`) and the Cisco Security Cloud TA. The FMC role then turns on **System > Configuration > Audit Log** to `10.0.2.10` UDP **514** (facility `LOCAL4`, tag `FMC-AUDIT-LOG`), creates Integrations > Splunk profile `AR-Splunk-Events` to UDP **1514**, turns on **Send events to Splunk** in the access policy, and deploys that to the FTD.
 
 Search in Splunk:
 

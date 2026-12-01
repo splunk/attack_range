@@ -1,0 +1,34 @@
+---
+
+- name: Change dns server to domain controller
+  win_dns_client:
+    adapter_names: "{{ ansible_interfaces.0.connection_name }}"
+    ipv4_addresses: "{{ ar_domain_join_domain_controller_ip }}"
+
+- name: reboot | Rebooting Server
+  win_reboot:
+
+- name: Copy join domain script to host
+  win_copy:
+    src: "join_domain.ps1"
+    dest: 'C:\join_domain.ps1'
+
+- name: Run join domain
+  win_shell: powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\\join_domain.ps1" attackrange.local {{ ansible_user }}@attackrange.local {{ ar_domain_join_password }}
+  register: win_shell_output
+  retries: 20
+  delay: 60
+  until: win_shell_output.stderr == ""
+
+- debug:
+    var: win_shell_output
+
+- name: Disable Domain firewall
+  win_firewall:
+    state: disabled
+    profiles:
+    - Domain
+  tags: disable_firewall
+
+- name: reboot | Rebooting Server
+  win_reboot:

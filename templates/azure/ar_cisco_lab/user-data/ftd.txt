@@ -1,1 +1,1 @@
-{"AdminPassword":"$PASSWORD$","Hostname":"ftd","FirewallMode":"routed","ManageLocally":"Yes"}
+{"AdminPassword":"$PASSWORD$","Hostname":"ftd","FirewallMode":"routed","ManageLocally":"No","FmcIp":"10.0.2.20","FmcRegKey":"cisco","FmcNatId":"cisco"}

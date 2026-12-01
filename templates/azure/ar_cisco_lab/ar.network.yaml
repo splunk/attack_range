@@ -56,6 +56,12 @@ spec:
       to: internet
       via: egress
 
+  # Internet from the inside segment goes to the FTD. Other lab prefixes stay on the virtual network route.
+  routes:
+    - from: inside
+      prefix: 0.0.0.0/0
+      via: 10.0.5.21
+
   perimeter:
     sources:
       - 0.0.0.0/0

@@ -11,7 +11,8 @@ from attack_range.domain.entities.common import Provider
 from cli.actions.get import get_action
 from cli.actions.init import init_action
 from cli.actions.list import list_action
-from cli.actions.upload import upload_azure_action
+from attack_range.application.images import PublishedImage
+from cli.actions.upload import upload_azure_action, upload_delete_action, upload_list_action
 from cli.actions.provision import (
     build_action,
     destroy_action,
@@ -99,8 +100,12 @@ def main(argv: list[str] | None = None) -> None:
 
     upload = actions.add_parser("upload", help="Publish a local disk image to a cloud provider")
     upload_commands = upload.add_subparsers(dest="upload_action", required=True)
+    upload_commands.add_parser("list", help="Show images uploaded from this machine")
+    delete = upload_commands.add_parser("delete", help="Delete an uploaded image and its Azure resource group")
+    delete.add_argument("image", metavar="IMAGE", help="Image name or id, as shown by upload list")
+    delete.add_argument("--yes", action="store_true", help="Delete without asking")
     azure = upload_commands.add_parser("azure", help="Upload a VHD and create a managed image")
-    azure.add_argument("vhd", type=Path, metavar="VHD", help="Path to a .vhd file")
+    azure.add_argument("vhd", type=Path, metavar="VHD", help="Path to a .vhd or .vhd.bz2 file")
     azure.add_argument("--region", required=True, help="Azure region for the image, for example westeurope")
     azure.add_argument("--os-type", choices=("Linux", "Windows"), default="Linux", help="Operating system of the VHD")
     azure.add_argument(
@@ -129,6 +134,12 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(get_action(args.range_id))
     if args.action == "init":
         sys.exit(init_action())
+    if args.action == "upload" and args.upload_action == "list":
+        sys.exit(upload_list_action())
+    if args.action == "upload" and args.upload_action == "delete":
+        if not args.yes and not sys.stdin.isatty():
+            parser.error("upload delete needs --yes when it does not run in a terminal")
+        sys.exit(upload_delete_action(args.image, None if args.yes else _confirm_delete))
     if args.action == "upload":
         sys.exit(upload_azure_action(args.vhd, args.region, args.os_type, args.generation))
     sys.exit(list_action(args.all))
@@ -189,6 +200,13 @@ def _terraform_argument(parser: argparse.ArgumentParser) -> None:
         default="terraform",
         help="Terraform binary (default: terraform)",
     )
+
+
+def _confirm_delete(image: PublishedImage) -> bool:
+    answer = input(
+        f"Delete {image.name} and resource group {image.resource_group}? Type 'yes' to continue: "
+    )
+    return answer.strip() == "yes"
 
 
 def _confirm_destroy(description: str) -> bool:

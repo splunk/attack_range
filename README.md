@@ -35,7 +35,9 @@ uv run attack-range list                      # show the ranges and their state
 uv run attack-range get <RANGE_ID>            # show one range, its network, and its servers
 uv run attack-range destroy <RANGE_ID>        # remove a range again (asks for confirmation)
 uv run attack-range init                      # set or replace the stored user name and password
-uv run attack-range upload azure VHD --region westeurope   # upload a .vhd and print its image id
+uv run attack-range upload azure VHD --region westeurope   # upload a .vhd or .vhd.bz2 and print its image id
+uv run attack-range upload list                   # show images uploaded from this machine
+uv run attack-range upload delete IMAGE           # delete an uploaded image and its resource group
 ```
 
 `plan` and `build` take a template: a directory of range documents, or a single `.yaml` file that holds all documents separated by `---`. [`tmp/ar_template`](tmp/ar_template) is a Splunk server and a Windows server on AWS. Every `build` registers a new range under a fresh UUID, even from the same template, so one template can run several times. After `build`, the CLI prints the id and the private and public IP address of every server. `destroy` takes that id.
@@ -44,7 +46,7 @@ uv run attack-range upload azure VHD --region westeurope   # upload a .vhd and p
 
 `get` takes that id and prints the range: its record, the network and servers from its documents, and the history of its states.
 
-`upload azure` takes a `.vhd` file and a region. It creates a resource group, a storage account, and a managed image, named `<resource>-<id>-<user name>` like the other cloud resources. The storage account drops the hyphens so Azure accepts it. The command prints the image id to use as `azure.imageId`. The VHD must be a multiple of 512 bytes. `--os-type` defaults to `Linux` and `--generation` defaults to `V1`.
+`upload azure` takes a `.vhd` or `.vhd.bz2` file and a region. A `.vhd` is uploaded from this machine. A `.vhd.bz2` is copied to a temporary Ubuntu VM with a 1 TB data disk, extracted there, and uploaded from that VM; the VM is then deleted. The command creates a resource group, a storage account, and a managed image, named `<resource>-<id>-<user name>` like the other cloud resources. The storage account drops the hyphens so Azure accepts it. The command prints the image id to use as `azure.imageId` and records the image in `~/.attack_range/images.yaml`. `upload list` prints that record. `upload delete` takes the image name or that id, deletes the resource group created for the upload, and removes the record. It asks for confirmation unless `--yes` is set. A `.vhd` must be a multiple of 512 bytes. `--os-type` defaults to `Linux` and `--generation` defaults to `V1`.
 
 | Option | Command | Meaning |
 |--------|---------|---------|
@@ -66,6 +68,7 @@ Cloud resources are named `<resource>-<first group of the range id>-<user name>`
 ```text
 ~/.attack_range/
 ├── config.yaml                 # user_name and password, asked for the first time attack-range runs
+├── images.yaml                 # managed images created by `upload`
 ├── plans/
 │   └── <name>-<provider>/      # Terraform code of `plan`, with local state and a preview id
 └── ranges/

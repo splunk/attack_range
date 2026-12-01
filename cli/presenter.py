@@ -19,7 +19,9 @@ from attack_range.domain.entities.server_binding import (
     VmwareServerBindingSpec,
 )
 from attack_range.domain.value_objects.range_state import RangeState
+from attack_range.use_cases.delete_image import DeleteUploadedImageOutputBoundary, DeleteUploadedImageOutputDto
 from attack_range.use_cases.get_range import GetRangeOutputBoundary, GetRangeOutputDto
+from attack_range.use_cases.list_images import ListUploadedImagesOutputBoundary, ListUploadedImagesOutputDto
 from attack_range.use_cases.list_ranges import ListRangesOutputBoundary, ListRangesOutputDto
 from attack_range.use_cases.provision import ProvisionOutputBoundary, ProvisionOutputDto
 from attack_range.use_cases.prune_ranges import PruneRangesOutputBoundary, PruneRangesOutputDto
@@ -62,6 +64,59 @@ class CliUploadPresenter(UploadImageOutputBoundary):
         self._out.print(f"  [field]image[/]  {output_dto.image_name}")
         self._out.print(f"  [field]group[/]  {output_dto.resource_group}")
         self._out.print(f"  [field]id[/]     {output_dto.image_id}")
+        if output_dto.error:
+            self._err.print(f"[error]{escape(output_dto.error)}[/]")
+
+
+class CliDeleteImagePresenter(DeleteUploadedImageOutputBoundary):
+    """Print the deleted image, or the reason it was not deleted."""
+
+    def __init__(self) -> None:
+        self._out = _console()
+        self._err = _console(stderr=True)
+        self.presented: Optional[DeleteUploadedImageOutputDto] = None
+
+    def present(self, output_dto: DeleteUploadedImageOutputDto) -> None:
+        self.presented = output_dto
+        if not output_dto.success:
+            self._err.print()
+            self._err.print(f"[error]✗[/]  [error]{escape(output_dto.error or 'failed')}[/]")
+            return
+        self._out.print()
+        self._out.print(f"[ok]✓[/] [path]{escape(output_dto.name)}[/]  [ok]deleted[/]")
+        self._out.print(f"  [field]group[/]  {escape(output_dto.resource_group)}")
+        self._out.print(f"  [field]id[/]     {escape(output_dto.image_id)}")
+
+
+class CliImageListPresenter(ListUploadedImagesOutputBoundary):
+    """Print the images uploaded from this machine."""
+
+    def __init__(self) -> None:
+        self._out = _console()
+        self._err = _console(stderr=True)
+        self.presented: Optional[ListUploadedImagesOutputDto] = None
+
+    def present(self, output_dto: ListUploadedImagesOutputDto) -> None:
+        self.presented = output_dto
+        if output_dto.error:
+            self._err.print(f"[error]{escape(output_dto.error)}[/]")
+            return
+        if not output_dto.images:
+            self._out.print(
+                "[summary]No uploaded images. Create one with "
+                "`attack-range upload azure VHD --region REGION`.[/]"
+            )
+            return
+        for image in output_dto.images:
+            self._out.print()
+            self._out.print(f"[path]{escape(image.name)}[/] [summary]on {escape(image.provider)}[/]")
+            self._out.print(f"  [field]region[/]     {escape(image.region)}")
+            self._out.print(f"  [field]os[/]         {escape(image.os_type)}")
+            self._out.print(f"  [field]generation[/] {escape(image.generation)}")
+            self._out.print(f"  [field]group[/]      {escape(image.resource_group)}")
+            self._out.print(f"  [field]source[/]     {escape(image.source)}")
+            self._out.print(f"  [field]uploaded[/]   {escape(image.uploaded_at)}")
+            self._out.print(f"  [field]id[/]         {escape(image.image_id)}")
 
 
 class CliProvisionLog(ProvisionLog):

@@ -151,6 +151,7 @@ def test_an_unreachable_gateway_keeps_waiting_for_ssh(
 
 def test_unattended_hang_aborts(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_stream(command, directory, log, environment=None, idle_timeout=None, on_idle=None):
+        assert environment["PYTHONUNBUFFERED"] == "1"
         assert on_idle is not None
         assert on_idle("last task", 0) == "abort"
         raise ProvisionerError("stopped a hung command after 300s with no output")

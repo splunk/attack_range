@@ -54,6 +54,7 @@ class AwsRenderer(Renderer):
         servers: dict[str, Any] = {}
         for server in cyber_range.servers:
             servers[server.metadata.name] = self._server(doc, cyber_range, server)
+        self._appliance_routes(doc, cyber_range)
         self._wireguard(doc, cyber_range)
         doc.add_output("vpc_id", ref("aws_vpc", VPC, "id"))
         doc.add_output("servers", servers)
@@ -126,6 +127,17 @@ class AwsRenderer(Renderer):
                     "destination_cidr_block": "0.0.0.0/0",
                     "nat_gateway_id": ref("aws_nat_gateway", tf_name(nat_routes[segment.name]), "id"),
                 })
+
+    def _appliance_routes(self, doc: TerraformDocument, cyber_range: CyberRange) -> None:
+        """Send named prefixes to the appliance interface that owns the next hop."""
+        for route in cyber_range.network.spec.routes:
+            server_name, interface_name = self.route_interface(cyber_range, route.via)
+            destination = "default" if str(route.prefix) == "0.0.0.0/0" else str(route.prefix)
+            doc.add_resource("aws_route", tf_name(route.from_, destination), {
+                "route_table_id": ref("aws_route_table", tf_name(route.from_), "id"),
+                "destination_cidr_block": str(route.prefix),
+                "network_interface_id": ref("aws_network_interface", tf_name(server_name, interface_name), "id"),
+            })
 
     def _filters(self, doc: TerraformDocument, cyber_range: CyberRange, binding: AwsNetworkBindingSpec) -> None:
         filters = cyber_range.network.spec.filters
@@ -227,6 +239,8 @@ class AwsRenderer(Renderer):
             }
             if interface.address != "auto":
                 body["private_ips"] = [str(interface.address)]
+            if interface.address in {route.via for route in spec.routes}:
+                body["source_dest_check"] = False
             doc.add_resource("aws_network_interface", eni, body)
             interfaces.append({"network_interface_id": ref("aws_network_interface", eni, "id"), "device_index": index})
 

@@ -1,4 +1,5 @@
 import base64
+import shutil
 from pathlib import Path
 
 import pytest
@@ -123,6 +124,40 @@ def test_image_lookup_needs_publisher_offer_and_sku(lab_dir: Path) -> None:
 
     with pytest.raises(CyberRangeError, match="imagePublisher, imageOffer, and imageSku are set together"):
         load_cyber_range(lab_dir, "azure")
+
+
+def test_cisco_windows_internet_goes_through_the_ftd() -> None:
+    cyber_range = identified(load_cyber_range(REPO / "templates" / "azure" / "ar_cisco_lab", "azure"))
+    win = next(server for server in cyber_range.servers if server.metadata.name == "win")
+    assert win.spec.interfaces[0].segment == "inside"
+    assert str(win.spec.interfaces[0].address) == "10.0.5.11"
+    assert win.spec.provisioning[0].after == ["fmc"]
+
+    resources = AzureRenderer().render(cyber_range)["resource"]
+    assert resources["azurerm_route_table"]["inside"]["route"] == [{
+        "name": "default",
+        "address_prefix": "0.0.0.0/0",
+        "next_hop_type": "VirtualAppliance",
+        "next_hop_in_ip_address": "10.0.5.21",
+    }]
+    assert resources["azurerm_subnet_route_table_association"]["inside"] == {
+        "subnet_id": "${azurerm_subnet.inside.id}",
+        "route_table_id": "${azurerm_route_table.inside.id}",
+    }
+    nic = resources["azurerm_network_interface"]["win_eth0"]["ip_configuration"][0]
+    assert nic["subnet_id"] == "${azurerm_subnet.inside.id}"
+    assert nic["private_ip_address"] == "10.0.5.11"
+    assert resources["azurerm_network_interface"]["ftd_inside"]["ip_forwarding_enabled"] is True
+    assert "inside" not in resources["azurerm_subnet_nat_gateway_association"]
+
+
+def test_route_via_must_be_a_server_interface(tmp_path: Path) -> None:
+    lab = tmp_path / "cisco"
+    shutil.copytree(REPO / "templates" / "azure" / "ar_cisco_lab", lab)
+    edit(lab / "ar.network.yaml", "via: 10.0.5.21", "via: 10.0.5.50")
+
+    with pytest.raises(CyberRangeError, match="not a server interface"):
+        load_cyber_range(lab, "azure")
 
 
 def test_windows_server(lab_dir: Path) -> None:

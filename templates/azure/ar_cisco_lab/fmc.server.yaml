@@ -1,0 +1,36 @@
+apiVersion: v0.1
+kind: Server
+metadata:
+  name: fmc
+spec:
+  network: ar
+  access:
+    username: ubuntu
+  bootstrap:
+    userData: fmc.txt
+  provisioning:
+    - type: ansible
+      role: attack_range_cisco_fmc
+      connection: local
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_cisco_fmc
+      vars:
+        ar_cisco_fmc_password: $PASSWORD$
+        ar_cisco_fmc_host: 10.0.2.20
+        ar_cisco_fmc_ftd_name: ftd
+        ar_cisco_fmc_ftd_mgmt_ip: 10.0.2.21
+        ar_cisco_fmc_reg_key: cisco
+        ar_cisco_fmc_nat_id: cisco
+        ar_cisco_fmc_ftd_performance_tier: FTDv5
+        ar_cisco_fmc_ftd_outside_ip: 10.0.4.21
+        ar_cisco_fmc_ftd_inside_ip: 10.0.5.21
+        ar_cisco_fmc_syslog_host: 10.0.2.10
+        ar_cisco_fmc_syslog_port: 514
+        ar_cisco_fmc_syslog_tag: FMC-AUDIT-LOG
+        ar_cisco_fmc_splunk_port: 1514
+        ar_cisco_fmc_splunk_tag: FMCEVENTS
+  interfaces:
+    - name: mgmt
+      segment: mgmt
+      address: 10.0.2.20

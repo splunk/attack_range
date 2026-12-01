@@ -2,13 +2,22 @@
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 from uuid import uuid4
 
 from attr import define
 
-from attack_range.application.images import ImageUpload, ImageUploader, ImageUploadError
+from attack_range.application.images import (
+    ImageCatalog,
+    ImageCatalogError,
+    ImageUpload,
+    ImageUploader,
+    ImageUploadError,
+    PublishedImage,
+    is_compressed_vhd,
+)
 from attack_range.application.names import resource_name
 
 OsType = Literal["Linux", "Windows"]
@@ -57,6 +66,7 @@ class UploadImage:
 
     _output_boundary: UploadImageOutputBoundary
     _uploader: ImageUploader
+    _catalog: Optional[ImageCatalog] = None
 
     def execute(self, input_dto: UploadImageInputDto) -> None:
         try:
@@ -71,7 +81,7 @@ class UploadImage:
                 resource_group=resource_name("images", identity, input_dto.user_name, limit=_RESOURCE_GROUP_LIMIT),
                 storage_account=storage_account_name(identity, input_dto.user_name),
                 container=resource_name("vhds", identity, input_dto.user_name, limit=_CONTAINER_NAME_LIMIT),
-                blob_name=input_dto.path.name,
+                blob_name=_blob_name(input_dto.path),
                 image_name=resource_name(stem, identity, input_dto.user_name, limit=_IMAGE_NAME_LIMIT),
             )
             image_id = self._uploader.upload(image)
@@ -80,6 +90,22 @@ class UploadImage:
                 success=False, path=input_dto.path, region=input_dto.region, error=str(error),
             ))
             return
+        recorded = None
+        if self._catalog is not None:
+            try:
+                self._catalog.add(PublishedImage(
+                    provider="azure",
+                    name=image.image_name,
+                    image_id=image_id,
+                    resource_group=image.resource_group,
+                    region=input_dto.region,
+                    os_type=input_dto.os_type,
+                    generation=input_dto.hyper_v_generation,
+                    source=input_dto.path.name,
+                    uploaded_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                ))
+            except ImageCatalogError as error:
+                recorded = str(error)
         self._output_boundary.present(UploadImageOutputDto(
             success=True,
             path=input_dto.path,
@@ -87,6 +113,7 @@ class UploadImage:
             image_id=image_id,
             resource_group=image.resource_group,
             image_name=image.image_name,
+            error=recorded,
         ))
 
 
@@ -100,14 +127,26 @@ def storage_account_name(identity: str, user_name: str) -> str:
     return f"{base}{user[: _STORAGE_ACCOUNT_LIMIT - len(base)]}"
 
 
+def _blob_name(path: Path) -> str:
+    """Page-blob name. A compressed archive is stored as the `.vhd` it contains."""
+    name = path.name
+    if is_compressed_vhd(path):
+        return name[: -len(".bz2")]
+    return name
+
+
 def _image_stem(path: Path) -> str:
-    stem = _STEM.sub("-", path.stem.lower()).strip("-")
+    stem = _STEM.sub("-", Path(_blob_name(path)).stem.lower()).strip("-")
     if not stem:
         raise ValueError(f"{path.name} has no image name")
     return stem
 
 
 def _check_vhd(path: Path) -> None:
+    if is_compressed_vhd(path):
+        if not path.is_file():
+            raise ValueError(f"{path} is not a file")
+        return
     if path.suffix.lower() != ".vhd":
         raise ValueError(f"{path} is not a .vhd file")
     if not path.is_file():

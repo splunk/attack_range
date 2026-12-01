@@ -80,6 +80,8 @@ class AnsibleStep(SpecModel):
 
     type: Literal["ansible"]
     role: RoleName
+    connection: Optional[Literal["ssh", "local"]] = None
+    """`local` runs the role on the controller. Use it for an appliance that has no Ansible login."""
     repository: Optional[HttpsUrl] = None
     """Git repository cloned instead of installing `role` from Ansible Galaxy."""
     revision: Optional[Revision] = None
@@ -92,6 +94,8 @@ class AnsibleStep(SpecModel):
     """Ansible collections installed before the role."""
     environment: dict[str, str] = Field(default_factory=dict)
     """Environment variables for this role, including tasks delegated to localhost."""
+    after: list[Name] = Field(default_factory=list)
+    """Servers whose provisioning must finish before this server starts."""
     vars: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -108,6 +112,7 @@ class AnsibleStep(SpecModel):
             raise ValueError("environment keys are identifiers and values are non-empty")
         require_unique("group", list(self.groups))
         require_unique("collection", list(self.collections))
+        require_unique("followed server", list(self.after))
         return self
 
 

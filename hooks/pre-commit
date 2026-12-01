@@ -1,0 +1,7 @@
+#!/bin/sh
+# Rewrite the fields in commit-replacements.yaml inside the staged templates.
+# The working copy is left unchanged. Enable with: git config core.hooksPath hooks
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+exec uv run python scripts/prepare_commit.py

@@ -25,6 +25,9 @@ class VmwareRenderer(Renderer):
         if not isinstance(binding, VmwareNetworkBindingSpec):
             raise RenderError("VmwareRenderer needs a vmware NetworkBinding")
 
+        if cyber_range.network.spec.routes:
+            raise RenderError("VMware bindings do not realize network routes in v0.1")
+
         doc = TerraformDocument()
         doc.require_provider("vsphere", "hashicorp/vsphere", "~> 2.0", {})
 

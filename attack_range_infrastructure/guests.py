@@ -1,7 +1,8 @@
 """Ansible implementation of the guest provisioner.
 
 The gateway role runs first. Server roles run later, once the operator has enabled the VPN,
-and they connect to each server's private address. Servers are provisioned together.
+and they connect to each server's private address. Independent servers are provisioned
+together. A server that follows another starts after that play succeeds.
 """
 
 import os
@@ -144,6 +145,8 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         for step in steps:
             self._install_role(directory, step)
         names = [server.metadata.name for server in servers]
+        after = {server.metadata.name: _follows(server) for server in servers}
+        _check_follows(after, {server.metadata.name for server in cyber_range.servers})
         if len(names) == 1:
             self._play(
                 directory,
@@ -151,7 +154,7 @@ class AnsibleGuestProvisioner(GuestProvisioner):
                 "ansible-playbook servers",
             )
             return
-        self._provision_together(directory, names)
+        self._provision_together(directory, names, after)
 
     def _require_gnu_tar(self) -> None:
         """Ansible unpacks Splunk app archives on the controller, which needs GNU tar.
@@ -234,9 +237,50 @@ class AnsibleGuestProvisioner(GuestProvisioner):
                 continue
             raise ProvisionerError(f"could not provision the wireguard gateway: {detail}")
 
-    def _provision_together(self, directory: Path, names: list[str]) -> None:
-        """Run one playbook per server at the same time. Each server retries on its own."""
+    def _provision_together(self, directory: Path, names: list[str], after: dict[str, list[str]]) -> None:
+        """Run one playbook per server. Independent servers run together.
+
+        A server listed in `after` starts once the servers it follows have succeeded.
+        A failed server keeps the servers that follow it from starting.
+        """
+        pending = list(names)
+        done: set[str] = set()
+        failed: set[str] = set()
         errors: list[BaseException] = []
+        selected = set(names)
+        while pending:
+            ready: list[str] = []
+            waiting: list[str] = []
+            for name in pending:
+                deps = [dep for dep in after.get(name, []) if dep in selected]
+                if any(dep in failed for dep in deps):
+                    failed.add(name)
+                    blocker = next(dep for dep in deps if dep in failed)
+                    errors.append(ProvisionerError(
+                        f"ansible-playbook {name} did not start because {blocker} failed"
+                    ))
+                    continue
+                if all(dep in done for dep in deps):
+                    ready.append(name)
+                else:
+                    waiting.append(name)
+            if not ready:
+                if waiting:
+                    errors.append(ProvisionerError(
+                        f"provisioning order has a cycle among {', '.join(waiting)}"
+                    ))
+                break
+            for name, error in self._provision_wave(directory, ready).items():
+                failed.add(name)
+                errors.append(error)
+            done.update(name for name in ready if name not in failed)
+            pending = waiting
+        if errors:
+            raise ProvisionerError("\n".join(str(error) for error in errors))
+
+    def _provision_wave(self, directory: Path, names: list[str]) -> dict[str, BaseException]:
+        """Run these plays at the same time. Return the failures, keyed by server name."""
+        errors: dict[str, BaseException] = {}
         errors_lock = threading.Lock()
 
         def run(name: str) -> None:
@@ -249,14 +293,13 @@ class AnsibleGuestProvisioner(GuestProvisioner):
                 )
             except Exception as error:
                 with errors_lock:
-                    errors.append(error)
+                    errors[name] = error
 
         with ThreadPoolExecutor(max_workers=len(names)) as pool:
             futures = [pool.submit(run, name) for name in names]
             for future in futures:
                 future.result()
-        if errors:
-            raise ProvisionerError("\n".join(str(error) for error in errors))
+        return errors
 
     def _play(
         self, directory: Path, command: list[str], title: str, log: ProvisionLog | None = None
@@ -281,6 +324,9 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         environment = os.environ.copy()
         environment["ANSIBLE_NOCOLOR"] = "1"
         environment["ANSIBLE_FORCE_COLOR"] = "0"
+        # Ansible writes each line and leaves the flush to the terminal. A pipe
+        # keeps those lines until the buffer fills, so a quiet play looks hung.
+        environment["PYTHONUNBUFFERED"] = "1"
         if self._gnu_tar_dir:
             path = environment.get("PATH", "")
             if self._gnu_tar_dir not in path.split(os.pathsep):
@@ -420,6 +466,44 @@ def _role_source(step: AnsibleStep) -> tuple[str | None, str | None, str | None]
     return repository, step.revision, step.role_path
 
 
+def _follows(server: Server) -> list[str]:
+    """Servers this guest waits for, in first-use order."""
+    names: list[str] = []
+    for step in server.spec.provisioning:
+        if isinstance(step, AnsibleStep):
+            for name in step.after:
+                if name not in names:
+                    names.append(name)
+    return names
+
+
+def _check_follows(after: dict[str, list[str]], known: set[str]) -> None:
+    """Reject a dependency that names the server itself, an unknown server, or a cycle."""
+    for name, deps in after.items():
+        if name in deps:
+            raise ProvisionerError(f"server '{name}' cannot follow itself")
+        for dep in deps:
+            if dep not in known:
+                raise ProvisionerError(f"server '{name}' follows unknown server '{dep}'")
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def walk(name: str) -> None:
+        if name in visited:
+            return
+        if name in visiting:
+            raise ProvisionerError(f"servers follow each other in a cycle at '{name}'")
+        visiting.add(name)
+        for dep in after.get(name, []):
+            if dep in after:
+                walk(dep)
+        visiting.remove(name)
+        visited.add(name)
+
+    for name in after:
+        walk(name)
+
+
 def _role_steps(servers: list[Server]) -> list[AnsibleStep]:
     """Ansible steps, in first-use order, with the same role name kept once.
 
@@ -469,9 +553,23 @@ def _write_server_play(directory: Path, servers: list[Server], addresses: dict[s
     for server in servers:
         host = _connection(server, addresses[server.metadata.name], key)
         roles = []
+        modes = {
+            step.connection or "ssh"
+            for step in server.spec.provisioning
+            if isinstance(step, AnsibleStep)
+        }
+        if len(modes) > 1:
+            raise ProvisionerError(f"server '{server.metadata.name}' mixes ssh and local provisioning")
+        local = modes == {"local"}
+        if local:
+            host["ansible_connection"] = "local"
+            host["ansible_python_interpreter"] = sys.executable
+            host.pop("ansible_become", None)
+            host.pop("ansible_ssh_private_key_file", None)
+            host.pop("ansible_ssh_common_args", None)
         for step in server.spec.provisioning:
             assert isinstance(step, AnsibleStep)
-            if "ansible_python_interpreter" in step.vars:
+            if "ansible_python_interpreter" in step.vars and not local:
                 host["ansible_python_interpreter"] = step.vars["ansible_python_interpreter"]
             for group in step.groups:
                 group_hosts = children.setdefault(group, {"hosts": {}})["hosts"]
@@ -482,6 +580,10 @@ def _write_server_play(directory: Path, servers: list[Server], addresses: dict[s
             roles.append(role)
         hosts[server.metadata.name] = host
         play: dict[str, object] = {"hosts": server.metadata.name, "roles": roles}
+        if local:
+            play["connection"] = "local"
+            play["gather_facts"] = False
+            play["become"] = False
         plays.append(play)
     all_group: dict[str, object] = {"hosts": hosts}
     if children:

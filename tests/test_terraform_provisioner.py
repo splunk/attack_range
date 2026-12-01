@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -339,6 +340,49 @@ def test_servers_are_provisioned_together(home: AttackRangeHome, ar_template_dir
     assert max(started) - min(started) < 0.2
 
 
+def test_a_following_server_starts_after_its_dependency(home: AttackRangeHome, tmp_path: Path) -> None:
+    started: list[tuple[str, float]] = []
+    lock = threading.Lock()
+
+    class Recording(AnsibleGuestProvisioner):
+        def _play(self, directory: Path, command: list[str], title: str, log: Optional[ProvisionLog] = None) -> None:
+            with lock:
+                started.append((title, time.monotonic()))
+            if title.endswith("fmc"):
+                time.sleep(0.3)
+
+    Recording(home)._provision_together(
+        tmp_path,
+        ["splunk", "fmc", "win"],
+        {"splunk": [], "fmc": [], "win": ["fmc"]},
+    )
+
+    stamps = {title.removeprefix("ansible-playbook "): stamp for title, stamp in started}
+    assert stamps["win"] >= stamps["fmc"] + 0.2
+    assert abs(stamps["splunk"] - stamps["fmc"]) < 0.2
+
+
+def test_a_following_server_does_not_start_when_its_dependency_fails(
+    home: AttackRangeHome, tmp_path: Path
+) -> None:
+    started: list[str] = []
+
+    class Recording(AnsibleGuestProvisioner):
+        def _play(self, directory: Path, command: list[str], title: str, log: Optional[ProvisionLog] = None) -> None:
+            if title.endswith("fmc"):
+                raise ProvisionerError("ansible-playbook fmc failed: deploy")
+            started.append(title)
+
+    with pytest.raises(ProvisionerError, match="ansible-playbook win did not start because fmc failed"):
+        Recording(home)._provision_together(
+            tmp_path,
+            ["splunk", "fmc", "win"],
+            {"splunk": [], "fmc": [], "win": ["fmc"]},
+        )
+
+    assert started == ["ansible-playbook splunk"]
+
+
 def test_destroy(home: AttackRangeHome, cyber_range) -> None:
     provisioner = RecordingProvisioner(home)
 
@@ -412,6 +456,55 @@ def test_render_without_a_user_name_fails(home: AttackRangeHome, template) -> No
 
     with pytest.raises(ProvisionerError, match="no user name"):
         TerraformProvisioner(home).render(template)
+
+
+def test_cisco_lab_runs_the_fmc_role_locally(home: AttackRangeHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = REPO / "templates" / "azure" / "ar_cisco_lab"
+    cyber_range = registered(FileCyberRangeRepository(home).load(source, "azure"))
+    RangeKeyPair(home.keys_dir(cyber_range.id)).ensure()
+    monkeypatch.setattr("attack_range_infrastructure.guests._gnu_tar", lambda environment: Path("/usr/bin/tar"))
+    assert {server.metadata.name for server in cyber_range.servers} == {"ftd", "splunk", "fmc", "win"}
+    ftd = next(server for server in cyber_range.servers if server.metadata.name == "ftd")
+    assert [str(interface.address) for interface in ftd.spec.interfaces] == [
+        "10.0.2.21", "10.0.3.21", "10.0.4.21", "10.0.5.21",
+    ]
+    assert ftd.spec.provisioning == []
+
+    class Recording(AnsibleGuestProvisioner):
+        def _run(
+            self, directory: Path, command: list[str], title: str, log: Optional[ProvisionLog] = None
+        ) -> subprocess.CompletedProcess[str]:
+            if command[0] == "git":
+                checkout = Path(command[-1])
+                for relative in (
+                    "roles/splunk/tasks",
+                    "ansible_roles/attack_range_cisco_fmc/tasks",
+                    "ansible_roles/attack_range_splunk_syslog/tasks",
+                ):
+                    tasks = checkout / relative
+                    tasks.mkdir(parents=True, exist_ok=True)
+                    (tasks / "main.yml").write_text("---\n")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+    Recording(home).provision_servers(cyber_range, {"splunk": "10.0.2.10", "fmc": "10.0.2.20"})
+
+    ansible = home.range_dir(cyber_range.id) / "ansible"
+    inventory = yaml.safe_load((ansible / "inventory.yml").read_text())
+    fmc_host = inventory["all"]["hosts"]["fmc"]
+    assert fmc_host["ansible_connection"] == "local"
+    assert "ansible_become" not in fmc_host
+    assert (ansible / "roles" / "attack_range_cisco_fmc").is_symlink()
+    plays = yaml.safe_load((ansible / "provision.yml").read_text())
+    fmc_play = next(play for play in plays if play["hosts"] == "fmc")
+    assert fmc_play["connection"] == "local"
+    assert fmc_play["gather_facts"] is False
+    assert fmc_play["become"] is False
+    role = fmc_play["roles"][0]
+    assert role["role"] == "attack_range_cisco_fmc"
+    assert role["ar_cisco_fmc_host"] == "10.0.2.20"
+    assert role["ar_cisco_fmc_ftd_mgmt_ip"] == "10.0.2.21"
+    assert role["ar_cisco_fmc_syslog_host"] == "10.0.2.10"
+    assert role["ar_cisco_fmc_password"] == "Test123!"
 
 
 def test_streams_ansible_output_to_log(home: AttackRangeHome, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

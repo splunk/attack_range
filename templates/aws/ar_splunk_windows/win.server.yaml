@@ -15,6 +15,7 @@ spec:
       timeoutSeconds: 600
   provisioning:
     - type: ansible
+      role: attack_range_windows
       repository: https://github.com/splunk/attack_range
       revision: ar_v6
       rolePath: ansible_roles/attack_range_windows
