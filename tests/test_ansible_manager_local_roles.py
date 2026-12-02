@@ -91,21 +91,43 @@ class TestInstallAnsibleGalaxyRole:
     @patch("attack_range.managers.ansible_manager.subprocess.run")
     def test_local_override_installs_from_path(self, mock_run, ansible_manager, monkeypatch, tmp_path):
         local_role = tmp_path / "my_role"
-        local_role.mkdir()
+        (local_role / "tasks").mkdir(parents=True)
+        (local_role / "tasks" / "main.yml").write_text("---\n- debug: msg=local\n")
         monkeypatch.setenv(
             "ATTACK_RANGE_LOCAL_ROLES",
             json.dumps({"P4T12ICK.ludus_ar_splunk": str(local_role)}),
         )
-        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
         assert ansible_manager.install_ansible_galaxy_role("P4T12ICK.ludus_ar_splunk") is True
 
-        cmd = mock_run.call_args[0][0]
-        roles_path = ansible_manager._roles_install_path()
-        assert cmd[0:2] == ["ansible-galaxy", "install"]
-        assert cmd[2] == f"{local_role},P4T12ICK.ludus_ar_splunk"
-        assert cmd[3:5] == ["-p", roles_path]
-        assert "--force" in cmd
+        # ansible-galaxy cannot install from a plain directory, so the role is copied instead
+        mock_run.assert_not_called()
+        installed = os.path.join(ansible_manager._roles_install_path(), "P4T12ICK.ludus_ar_splunk")
+        with open(os.path.join(installed, "tasks", "main.yml")) as f:
+            assert f.read() == "---\n- debug: msg=local\n"
+
+    @patch("attack_range.managers.ansible_manager.subprocess.run")
+    def test_local_override_replaces_existing_role(self, mock_run, ansible_manager, monkeypatch, tmp_path):
+        installed = os.path.join(ansible_manager._roles_install_path(), "ns.role")
+        os.makedirs(os.path.join(installed, "tasks"))
+        with open(os.path.join(installed, "stale.yml"), "w") as f:
+            f.write("old")
+        local_role = tmp_path / "role"
+        (local_role / "tasks").mkdir(parents=True)
+        (local_role / "tasks" / "main.yml").write_text("---\n")
+        monkeypatch.setenv("ATTACK_RANGE_LOCAL_ROLES", json.dumps({"ns.role": str(local_role)}))
+
+        assert ansible_manager.install_ansible_galaxy_role("ns.role") is True
+
+        mock_run.assert_not_called()
+        assert os.path.isfile(os.path.join(installed, "tasks", "main.yml"))
+        assert not os.path.exists(os.path.join(installed, "stale.yml"))
+
+    def test_local_override_invalid_role_returns_false(self, ansible_manager, monkeypatch, tmp_path):
+        not_a_role = tmp_path / "empty"
+        not_a_role.mkdir()
+        monkeypatch.setenv("ATTACK_RANGE_LOCAL_ROLES", json.dumps({"ns.role": str(not_a_role)}))
+        assert ansible_manager.install_ansible_galaxy_role("ns.role") is False
 
     def test_local_override_missing_path_returns_false(self, ansible_manager, monkeypatch):
         monkeypatch.setenv(
