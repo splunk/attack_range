@@ -1,7 +1,8 @@
-"""The user name and password stored in `config.yaml` of the attack range home folder."""
+"""The user name, password, and API key stored in `config.yaml` of the attack range home folder."""
 
 import getpass
 import re
+import secrets
 import sys
 from dataclasses import dataclass
 
@@ -27,27 +28,27 @@ class UserConfig:
 
     user_name: str
     password: str
+    api_key: str | None = None
 
     @classmethod
     def load(cls, home: AttackRangeHome) -> "UserConfig | None":
         """Return the stored user name and password, or None when either is missing.
 
         A name is stored in lowercase. `Ada` and ` ada ` are read as `ada`.
-        The password is stored as entered.
+        The password and API key are stored as entered. A config written before
+        API keys existed loads with `api_key` unset.
         """
-        user_name, password = _usable(home)
+        user_name, password, api_key = _usable(home)
         if user_name is None or password is None:
             return None
-        return cls(user_name, password)
+        return cls(user_name, password, api_key)
 
     def save(self, home: AttackRangeHome) -> None:
+        values: dict[str, str] = {"user_name": self.user_name, "password": self.password}
+        if self.api_key is not None:
+            values["api_key"] = self.api_key
         home.root.mkdir(parents=True, exist_ok=True)
-        home.config_file.write_text(
-            yaml.safe_dump(
-                {"user_name": self.user_name, "password": self.password},
-                sort_keys=False,
-            )
-        )
+        home.config_file.write_text(yaml.safe_dump(values, sort_keys=False))
         home.config_file.chmod(0o600)
 
 
@@ -72,57 +73,88 @@ def password_problem(password: str) -> str | None:
     return _PASSWORD_RULE
 
 
+def new_api_key() -> str:
+    """Return a new secret to store in `config.yaml` and show once from `init`."""
+    return secrets.token_urlsafe(32)
+
+
 def ensure_user_config(home: AttackRangeHome) -> UserConfig:
     """Return the stored user name and password, asking for whatever is missing.
 
     The first run asks for both and stores them in the home folder. A later run
-    asks only for a value that is still missing.
+    asks only for a value that is still missing. An API key already in the file
+    is kept; `init` is what creates one.
     """
-    user_name, password = _usable(home)
+    user_name, password, api_key = _usable(home)
     if user_name is not None and password is not None:
-        return UserConfig(user_name, password)
+        return UserConfig(user_name, password, api_key)
     if not sys.stdin.isatty():
         raise _unattended(home, user_name, password)
     if user_name is None:
         user_name = _ask_user_name(home)
     if password is None:
         password = _ask_password(home)
-    config = UserConfig(user_name, password)
+    config = UserConfig(user_name, password, api_key)
+    config.save(home)
+    return config
+
+
+def stored_api_key(home: AttackRangeHome) -> str | None:
+    """Return the API key in `config.yaml`, or None when the file has none."""
+    return _usable(home)[2]
+
+
+def replace_user_config(home: AttackRangeHome, user_name: str, password: str) -> UserConfig:
+    """Validate a user name and password, create an API key, and store all three.
+
+    The name is stored in lowercase. The password is stored as given.
+    """
+    user_name = user_name.strip().lower()
+    problem = user_name_problem(user_name)
+    if problem is not None:
+        raise UserConfigError(problem)
+    problem = password_problem(password)
+    if problem is not None:
+        raise UserConfigError(problem)
+    config = UserConfig(user_name, password, new_api_key())
     config.save(home)
     return config
 
 
 def reset_user_config(home: AttackRangeHome) -> UserConfig:
-    """Ask for a user name and password and replace the stored values.
+    """Ask for a user name and password, create an API key, and replace the stored values.
 
     Ranges that are already built keep the user name they were built with.
+    The returned config includes the new API key.
     """
     if not sys.stdin.isatty():
         raise UserConfigError(f"Setting the user name and password in {home.config_file} needs a terminal.")
     if home.config_file.is_file():
         print(
-            f"This replaces the user name and password in {home.config_file}. "
+            f"This replaces the user name, password, and API key in {home.config_file}. "
             "Ranges already built keep the user name they were built with.",
             file=sys.stderr,
         )
-    config = UserConfig(_ask_user_name(home), _ask_password(home))
-    config.save(home)
-    return config
+    return replace_user_config(home, _ask_user_name(home), _ask_password(home))
 
 
-def _usable(home: AttackRangeHome) -> tuple[str | None, str | None]:
+def _usable(home: AttackRangeHome) -> tuple[str | None, str | None, str | None]:
     path = home.config_file
     if not path.is_file():
-        return None, None
+        return None, None, None
     try:
         loaded = yaml.safe_load(path.read_text())
     except yaml.YAMLError as error:
         raise UserConfigError(f"{path} is not valid YAML: {error}") from error
     if loaded is None:
-        return None, None
+        return None, None, None
     if not isinstance(loaded, dict):
         raise UserConfigError(f"{path} must be a mapping")
-    return _user_name_value(loaded.get("user_name")), _password_value(loaded.get("password"))
+    return (
+        _user_name_value(loaded.get("user_name")),
+        _password_value(loaded.get("password")),
+        _api_key_value(loaded.get("api_key")),
+    )
 
 
 def _user_name_value(raw: object) -> str | None:
@@ -138,6 +170,15 @@ def _password_value(raw: object) -> str | None:
     if not isinstance(raw, str) or password_problem(raw) is not None:
         return None
     return raw
+
+
+def _api_key_value(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    api_key = raw.strip()
+    if not api_key:
+        return None
+    return api_key
 
 
 def _unattended(home: AttackRangeHome, user_name: str | None, password: str | None) -> UserConfigError:

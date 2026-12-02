@@ -34,7 +34,7 @@ uv run attack-range update remove <RANGE_ID> FILES   # remove config files, as s
 uv run attack-range list                      # show the ranges and their state
 uv run attack-range get <RANGE_ID>            # show one range, its network, and its servers
 uv run attack-range destroy <RANGE_ID>        # remove a range again (asks for confirmation)
-uv run attack-range init                      # set or replace the stored user name and password
+uv run attack-range init                      # set or replace the stored user name and password, and print a new API key
 uv run attack-range upload azure VHD --region westeurope   # upload a .vhd or .vhd.bz2 and print its image id
 uv run attack-range upload list                   # show images uploaded from this machine
 uv run attack-range upload delete IMAGE           # delete an uploaded image and its resource group
@@ -55,20 +55,22 @@ uv run attack-range upload delete IMAGE           # delete an uploaded image and
 | `--local-state` | `build` | Keep the Terraform state in the range folder instead of S3 or Azure Blob Storage. `destroy` uses the same choice. |
 | `--terraform BIN` | `plan`, `build`, `update`, `destroy` | Terraform binary to run. Default: `terraform`. |
 | `-y`, `--yes` | `destroy` | Skip the confirmation. Required when not running in a terminal. |
+| `--force` | `destroy` | Destroy a range that is still `building`, and stop its terraform, ansible, and ssh processes. |
 | `--all` | `list` | Include destroyed ranges. |
 
 ---
 
 ## The home folder and range states
 
-The first run creates `~/.attack_range` (set `ATTACK_RANGE_HOME` to use another folder) and asks for a user name and a password. Both are stored in `config.yaml` and reused after that. `attack-range init` asks again and replaces both. `$PASSWORD$` uses the new password the next time a range is loaded. The file is written so only the owner can read it. The user name is a lowercase letter followed by lowercase letters, digits, or hyphens, at most 32 characters, and it does not end with a hyphen. The password is at least 8 characters and includes a letter, a number, and a special character. A config that already has a user name asks for the password the next time attack-range runs. Outside a terminal, write `user_name` and `password` in that file before running a command. A template may use `$USER$` and `$PASSWORD$` in a document or a user-data file. Loading the range replaces them with these config values. The template files keep the tokens.
+The first run creates `~/.attack_range` (set `ATTACK_RANGE_HOME` to use another folder) and asks for a user name and a password. Both are stored in `config.yaml` and reused after that. `attack-range init` asks again, replaces both, and creates an API key. It prints the key and stores it in `config.yaml` next to the user name and password. `$PASSWORD$` uses the new password the next time a range is loaded. The file is written so only the owner can read it. The user name is a lowercase letter followed by lowercase letters, digits, or hyphens, at most 32 characters, and it does not end with a hyphen. The password is at least 8 characters and includes a letter, a number, and a special character. A config that already has a user name asks for the password the next time attack-range runs. Outside a terminal, write `user_name` and `password` in that file before running a command. A template may use `$USER$` and `$PASSWORD$` in a document or a user-data file. Loading the range replaces them with these config values. The template files keep the tokens.
 
 Cloud resources are named `<resource>-<first group of the range id>-<user name>`, for example `win-e6fffcb8-ada`. A range keeps the user name it was built with, so editing `config.yaml` later does not rename resources that already exist. `plan` has no range id yet; it keeps a preview id in the plan folder so the names in a plan stay stable, and `build` uses the range's own id. A name that a provider cannot accept at full length keeps the id prefix and drops the user name, which is what happens to a Windows computer name.
 
 ```text
 ~/.attack_range/
-├── config.yaml                 # user_name and password, asked for the first time attack-range runs
+├── config.yaml                 # user_name, password, and the API key created by `init`
 ├── images.yaml                 # managed images created by `upload`
+├── templates/<name>/           # named range template stored by the API
 ├── plans/
 │   └── <name>-<provider>/      # Terraform code of `plan`, with local state and a preview id
 └── ranges/
@@ -79,6 +81,32 @@ Cloud resources are named `<resource>-<first group of the range id>-<user name>`
         ├── wireguard/          # WireGuard client.conf for an AWS or Azure range
         └── terraform/          # generated Terraform code
 ```
+
+## API
+
+`uv run attack-range-api` serves the same commands over HTTP. It listens on `127.0.0.1:8000`. `ATTACK_RANGE_API_HOST` and `ATTACK_RANGE_API_PORT` change that. The Elements UI is at [http://127.0.0.1:8000/openapi/elements](http://127.0.0.1:8000/openapi/elements), and the OpenAPI document is at [http://127.0.0.1:8000/openapi/openapi.json](http://127.0.0.1:8000/openapi/openapi.json).
+
+Every request except `POST /user/login`, the OpenAPI document, and the Elements UI sends the API key in the `X-API-Key` header. The key is the `api_key` created by `attack-range init`. `POST /user/login` takes the stored user name and password and returns that key. `POST /init` replaces the user name, password, and key, and the response body contains the new key. A path in a request is a file on the machine running the API. `POST /templates` stores a range config as JSON: the same documents as the YAML files, plus any bootstrap files. The name is unique. The templates shipped in `templates/<provider>/<name>` are already available as `provider/name`, for example `aws/ar_aws_splunk_minimal`. `plan` and `build` accept that name as `template` instead of a `location`. `POST /ranges` stores the range as `building` and returns `202` while Terraform runs. `POST /ranges/{range_id}/destroy` stores the range as `destroying` and returns `202` while Terraform removes it. `GET /ranges/{range_id}` is the current state. A range with a WireGuard gateway moves from `building` to `wait_for_vpn` and the response includes `wireguard_config`. Enable that configuration, then `POST /ranges/{range_id}/continue`. The state goes back to `building` and finishes as `built` or `build_failed`. Destroy and image delete do not ask again; the request is the confirmation.
+
+| Method | Path | Command |
+|--------|------|---------|
+| `POST` | `/templates` | store a range template |
+| `GET` | `/templates` | list stored templates |
+| `GET` | `/templates/{name}` | show one stored template |
+| `POST` | `/plan` | `plan` |
+| `POST` | `/ranges` | `build` (returns while the range is `building`) |
+| `GET` | `/ranges` | `list` |
+| `GET` | `/ranges/{range_id}` | `get`, including `wireguard_config` while waiting for the VPN |
+| `POST` | `/ranges/{range_id}/continue` | continue after the WireGuard tunnel is enabled |
+| `POST` | `/ranges/{range_id}/add` | `update add` |
+| `POST` | `/ranges/{range_id}/change` | `update change` |
+| `POST` | `/ranges/{range_id}/remove` | `update remove` |
+| `POST` | `/ranges/{range_id}/destroy` | `destroy` (returns while the range is `destroying`). `force=true` also destroys a range that is still `building` |
+| `POST` | `/user/login` | return the API key for the stored user name and password |
+| `POST` | `/init` | `init` |
+| `POST` | `/images` | `upload azure` |
+| `GET` | `/images` | `upload list` |
+| `DELETE` | `/images` | `upload delete` |
 
 `build` copies the template into `documents/`, so later edits to the template don't change a running range. `destroy` reads the copy.
 
@@ -93,8 +121,12 @@ stateDiagram-v2
     [*] --> created: build
     created --> building
     created --> build_failed: template copy failed
+    building --> wait_for_vpn
     building --> built
     building --> build_failed
+    building --> destroying: destroy --force
+    wait_for_vpn --> building
+    wait_for_vpn --> destroying: destroy
     built --> building
     built --> destroying: destroy
     build_failed --> building
@@ -107,7 +139,7 @@ stateDiagram-v2
 
 A failed or interrupted build ends in `build_failed` and can still be destroyed. A failed destroy can be run again. After a successful destroy, the record and documents stay, and only `terraform/` is deleted. `list` hides destroyed ranges unless you pass `--all`.
 
-Destroyed ranges are kept for 30 days. After that, the next command (any of `plan`, `build`, `destroy`, or `list`) deletes their record and documents, and says so on stderr. Ranges in any other state are never deleted.
+Destroyed ranges are kept for 30 days. After that, the next command (any of `plan`, `build`, `destroy`, or `list`) deletes their record and documents, and says so on stderr. Ranges in any other state are never deleted. The same command marks a range `build_failed` when it has been `building` for longer than 90 minutes, measured from the time it entered `building`. A range in `wait_for_vpn` can be destroyed. A range that is still `building` cannot, unless `destroy` is run with `--force` (or the API is called with `force=true`). That stops the range's terraform, ansible, and ssh processes and then destroys the infrastructure.
 
 ---
 

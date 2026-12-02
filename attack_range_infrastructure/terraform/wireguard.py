@@ -13,6 +13,7 @@ import yaml
 from attack_range.domain.entities import Server, ServerBinding, parse_document
 from attack_range.domain.entities.common import Provider
 from attack_range.domain.entities.server import AnsibleStep
+from attack_range_infrastructure.ansible_config import ansible_cfg
 
 LISTEN_PORT = 51820
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config" / "wireguard"
@@ -119,14 +120,7 @@ def prepare_ansible(
         raise WireGuardError(f"ansible role {step.role} is not in {ROLES_DIR}")
     directory.mkdir(parents=True, exist_ok=True)
     directory.chmod(0o700)
-    (directory / "ansible.cfg").write_text(
-        "[defaults]\n"
-        "host_key_checking = False\n"
-        "timeout = 30\n"
-        "retry_files_enabled = False\n"
-        "interpreter_python = auto_silent\n"
-        f"roles_path = {ROLES_DIR}\n"
-    )
+    (directory / "ansible.cfg").write_text(ansible_cfg(ROLES_DIR))
     (directory / "inventory.yml").write_text(yaml.safe_dump({
         "all": {"hosts": {"wireguard": {
             "ansible_host": host,

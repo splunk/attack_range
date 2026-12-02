@@ -372,10 +372,14 @@ def test_init_replaces_the_stored_user_name_and_password(
     assert run_cli(["init"]) == 0
 
     config = home_root / "config.yaml"
-    assert yaml.safe_load(config.read_text()) == {"user_name": "ada", "password": "NewPass1!"}
+    stored = yaml.safe_load(config.read_text())
+    assert stored["user_name"] == "ada"
+    assert stored["password"] == "NewPass1!"
+    assert stored["api_key"]
     captured = capsys.readouterr()
     assert "This replaces" in captured.err
     assert f"Stored user name ada in {config}" in captured.out
+    assert f"API key: {stored['api_key']}" in captured.out
 
 
 def test_init_refuses_while_a_range_is_built(

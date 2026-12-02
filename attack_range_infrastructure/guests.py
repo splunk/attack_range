@@ -23,7 +23,8 @@ from attack_range.application.guest_provisioner import GatewayConfig, GuestProvi
 from attack_range.application.operator import NullOperator, Operator
 from attack_range.application.provisioner import NullProvisionLog, ProvisionLog, ProvisionerError
 from attack_range.domain.entities.server import AnsibleStep, Server
-from attack_range_infrastructure.command import CommandIdle, stream_command
+from attack_range_infrastructure.ansible_config import ansible_cfg
+from attack_range_infrastructure.command import stream_command
 from attack_range_infrastructure.keys import PRIVATE_KEY
 from attack_range_infrastructure.storage.home import AttackRangeHome
 from attack_range_infrastructure.terraform.wireguard import (
@@ -35,8 +36,6 @@ from attack_range_infrastructure.terraform.wireguard import (
     prepare_ansible,
 )
 
-# A step that prints nothing for this long is treated as hung. The operator can wait, retry, or abort.
-IDLE_TIMEOUT = 300
 # A play that fails is run this many times before the build stops.
 ATTEMPTS = 3
 # The gateway may still be booting. Unreachable attempts wait this long, then count as a failure.
@@ -61,7 +60,6 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         self.home = home
         self.log = log or NullProvisionLog()
         self.operator = operator or NullOperator()
-        self._prompt = threading.Lock()
         self._gnu_tar_dir: str | None = None
 
     def provision_gateway(self, cyber_range: CyberRange, public_ip: str) -> GatewayConfig:
@@ -320,45 +318,23 @@ class AnsibleGuestProvisioner(GuestProvisioner):
     def _run(
         self, directory: Path, command: list[str], title: str, log: ProvisionLog | None = None
     ) -> subprocess.CompletedProcess[str]:
-        """Run one Ansible command. A hang asks the operator whether to retry, wait, or abort."""
+        """Run one Ansible command. It keeps running until it exits, even when it prints nothing."""
         environment = os.environ.copy()
         environment["ANSIBLE_NOCOLOR"] = "1"
         environment["ANSIBLE_FORCE_COLOR"] = "0"
         # Ansible writes each line and leaves the flush to the terminal. A pipe
-        # keeps those lines until the buffer fills, so a quiet play looks hung.
+        # keeps those lines until the buffer fills.
         environment["PYTHONUNBUFFERED"] = "1"
         if self._gnu_tar_dir:
             path = environment.get("PATH", "")
             if self._gnu_tar_dir not in path.split(os.pathsep):
                 environment["PATH"] = self._gnu_tar_dir + (os.pathsep + path if path else "")
         sink = log or self.log
-        attempt = 1
-        while True:
-            label = title if attempt == 1 else f"{title} (retry {attempt - 1})"
-            self.log.line(label)
-            try:
-                return stream_command(
-                    command,
-                    directory,
-                    sink,
-                    environment,
-                    idle_timeout=IDLE_TIMEOUT,
-                    on_idle=lambda last, output, current=label: self._idle(current, last, output),
-                )
-            except CommandIdle:
-                attempt += 1
-                self.log.line(f"{label} hung with no output, retrying")
-            except FileNotFoundError as error:
-                raise ProvisionerError(f"{command[0]} is required to provision guests") from error
-
-    def _idle(self, title: str, last: str, output: int) -> str:
-        """Ask the operator about one hung command. Another prompt keeps this one reading."""
-        if not self._prompt.acquire(blocking=False):
-            return "later"
+        self.log.line(title)
         try:
-            return self.operator.hung_command(title, IDLE_TIMEOUT, last, output).value
-        finally:
-            self._prompt.release()
+            return stream_command(command, directory, sink, environment)
+        except FileNotFoundError as error:
+            raise ProvisionerError(f"{command[0]} is required to provision guests") from error
 
 
 class _PrefixedLog(ProvisionLog):
@@ -590,13 +566,7 @@ def _write_server_play(directory: Path, servers: list[Server], addresses: dict[s
         all_group["children"] = children
     inventory = {"all": all_group}
     (directory / "ansible.cfg").write_text(
-        "[defaults]\n"
-        "host_key_checking = False\n"
-        "timeout = 30\n"
-        "retry_files_enabled = False\n"
-        "interpreter_python = auto_silent\n"
-        f"roles_path = {directory / 'roles'}\n"
-        f"collections_path = {directory / 'collections'}\n"
+        ansible_cfg(directory / "roles", directory / "collections")
     )
     (directory / "inventory.yml").write_text(yaml.safe_dump(inventory, sort_keys=False))
     play = directory / "provision.yml"

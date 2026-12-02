@@ -1,0 +1,275 @@
+"""Attack Range HTTP API. The OpenAPI document and Elements UI are under `/openapi`."""
+
+import os
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+from flask_openapi3 import APIBlueprint, Info, OpenAPI, Tag
+
+from api.auth import authenticate
+from api.models import (
+    BuildAccepted,
+    BuildBody,
+    DestroyAccepted,
+    DeleteImageQuery,
+    DeleteImageResponse,
+    DestroyQuery,
+    ErrorResponse,
+    ImageListResponse,
+    InitBody,
+    InitResponse,
+    LoginBody,
+    LoginResponse,
+    ListRangesQuery,
+    ListRangesResponse,
+    PlanBody,
+    ProvisionResponse,
+    RangeDetail,
+    RangePath,
+    TemplateBody,
+    TemplateDetail,
+    TemplateListResponse,
+    TemplatePath,
+    TemplateSummary,
+    TerraformQuery,
+    UpdateAddBody,
+    UpdateChangeBody,
+    UpdateRemoveBody,
+    UploadBody,
+    UploadResponse,
+)
+from api.service import (
+    ApiError,
+    build,
+    continue_range,
+    delete_image,
+    destroy,
+    get_range,
+    initialize,
+    list_images,
+    login,
+    list_ranges,
+    create_template,
+    get_template,
+    list_templates,
+    plan,
+    source_directory,
+    update_add,
+    update_change,
+    update_remove,
+    upload_image,
+)
+
+SECURITY = [{"apiKey": []}]
+
+_RANGES = Tag(name="ranges", description="Create, inspect, change, and remove ranges")
+_TEMPLATES = Tag(name="templates", description="Named range configurations that a build can use")
+_IMAGES = Tag(name="images", description="Azure managed images uploaded from this machine")
+_CONFIG = Tag(name="config", description="The user name, password, and API key stored for this machine")
+_USER = Tag(name="user", description="Sign in with the stored user name and password")
+
+
+def create_app() -> OpenAPI:
+    """Build the API. Every command requires the `X-API-Key` header. The OpenAPI document does not."""
+    info = Info(
+        title="Attack Range API",
+        version=_version(),
+        description=(
+            "The attack-range commands over HTTP. "
+            "Send the API key from `attack-range init` in the `X-API-Key` header. "
+            "A path in a request is a file on the machine running this API. "
+            "The Elements UI is at `/openapi/elements`."
+        ),
+    )
+    app = OpenAPI(
+        __name__,
+        info=info,
+        security_schemes={
+            "apiKey": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-API-Key",
+                "description": "API key stored in ~/.attack_range/config.yaml by attack-range init.",
+            }
+        },
+    )
+    app.before_request(authenticate)
+    app.register_error_handler(ApiError, _api_error)
+    app.register_api(_routes())
+    app.register_api(_user_routes())
+    return app
+
+
+def main() -> None:
+    """Serve the API. `ATTACK_RANGE_API_HOST` defaults to 127.0.0.1 and `ATTACK_RANGE_API_PORT` to 8000."""
+    host = os.environ.get("ATTACK_RANGE_API_HOST", "127.0.0.1")
+    port = int(os.environ.get("ATTACK_RANGE_API_PORT", "8000"))
+    create_app().run(host=host, port=port)
+
+
+def _user_routes() -> APIBlueprint:
+    """Login stays off the API key. The caller does not have the key yet."""
+    api = APIBlueprint("user", __name__)
+
+    @api.post("/user/login", summary="Log in", tags=[_USER],
+              responses={"200": LoginResponse, "401": ErrorResponse})
+    def login_user(body: LoginBody):
+        """Check the stored user name and password and return the API key.
+
+        This call does not use the `X-API-Key` header. Send the returned key on later requests.
+        """
+        return login(body.user, body.password)
+
+    return api
+
+
+def _routes() -> APIBlueprint:
+    api = APIBlueprint("commands", __name__, abp_security=SECURITY, abp_responses={"401": ErrorResponse})
+
+    @api.post("/init", summary="Replace credentials", tags=[_CONFIG],
+              responses={"200": InitResponse, "400": ErrorResponse, "409": ErrorResponse})
+    def init_config(body: InitBody):
+        """Replace the stored user name, password, and API key.
+
+        Refused while any range is built. The response contains the new key, and the previous key stops working.
+        """
+        return initialize(body.user_name, body.password)
+
+    @api.post("/templates", summary="Create a template", tags=[_TEMPLATES],
+              responses={"200": TemplateSummary, "400": ErrorResponse, "409": ErrorResponse})
+    def store_template(body: TemplateBody):
+        """Save a named range template.
+
+        The name must be new. Documents use the same fields as the YAML range config.
+        Pass the name as `template` when planning or building a range.
+        """
+        return create_template(body.name, body.documents, body.files)
+
+    @api.get("/templates", summary="List templates", tags=[_TEMPLATES],
+             responses={"200": TemplateListResponse})
+    def list_stored_templates():
+        """List the templates shipped with attack-range and the templates saved on this machine."""
+        return list_templates()
+
+    @api.get("/templates/<path:name>", summary="Get a template", tags=[_TEMPLATES],
+             responses={"200": TemplateDetail, "404": ErrorResponse})
+    def get_stored_template(path: TemplatePath):
+        """Return one template, including its documents.
+
+        A shipped template can be requested as `provider/name`, for example `aws/ar_aws_splunk_minimal`.
+        A unique template name is enough on its own.
+        """
+        return get_template(path.name)
+
+    @api.post("/plan", summary="Plan a range", tags=[_RANGES],
+              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ErrorResponse})
+    def plan_range(body: PlanBody):
+        """Preview the infrastructure for a template.
+
+        Pass either `template` or `location`. No range is registered and no cloud resources are created.
+        """
+        return plan(source_directory(body.location, body.template), body.provider, body.terraform, body.sets)
+
+    @api.post("/ranges", summary="Build a range", tags=[_RANGES],
+              responses={"202": BuildAccepted, "400": ProvisionResponse, "404": ErrorResponse})
+    def build_range(body: BuildBody):
+        """Register a new range and start creating its infrastructure.
+
+        Pass either `template` or `location`. The response is returned when the range is `building`.
+        Poll `GET /ranges/{range_id}` for `wait_for_vpn`, `built`, or `build_failed`.
+        """
+        location = source_directory(body.location, body.template)
+        return build(location, body.provider, body.local_state, body.terraform, body.sets)
+
+    @api.post("/ranges/<range_id>/continue", summary="Continue a build",
+              tags=[_RANGES],
+              responses={"202": BuildAccepted, "400": ErrorResponse, "404": ErrorResponse, "409": ErrorResponse})
+    def continue_registered_range(path: RangePath, query: TerraformQuery):
+        """Resume a range that is waiting for its WireGuard tunnel.
+
+        Enable the client configuration from `GET /ranges/{range_id}` first.
+        The range returns to `building`. Poll that same GET for `built` or `build_failed`.
+        """
+        return continue_range(path.range_id, query.terraform)
+
+    @api.get("/ranges", summary="List ranges", tags=[_RANGES],
+             responses={"200": ListRangesResponse})
+    def list_registered_ranges(query: ListRangesQuery):
+        """List the ranges on this machine and the state of each one.
+
+        Destroyed ranges are left out unless `all` is true.
+        """
+        return list_ranges(query.all)
+
+    @api.get("/ranges/<range_id>", summary="Get a range", tags=[_RANGES],
+             responses={"200": RangeDetail, "404": ErrorResponse})
+    def get_registered_range(path: RangePath):
+        """Return one range, including its network, servers, and state history.
+
+        While the range is `wait_for_vpn`, the response includes the WireGuard client configuration.
+        """
+        return get_range(path.range_id)
+
+    @api.post("/ranges/<range_id>/add", summary="Add documents", tags=[_RANGES],
+              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
+    def add_documents(path: RangePath, body: UpdateAddBody):
+        """Add range documents, or replace documents that are already in the range, and apply the result."""
+        return update_add(path.range_id, Path(body.location), body.terraform, body.sets)
+
+    @api.post("/ranges/<range_id>/change", summary="Change documents",
+              tags=[_RANGES],
+              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
+    def change_documents(path: RangePath, body: UpdateChangeBody):
+        """Apply edits to documents that already belong to the range.
+
+        Every document in the file or directory must already be part of the range.
+        """
+        return update_change(path.range_id, Path(body.location), body.terraform)
+
+    @api.post("/ranges/<range_id>/remove", summary="Remove documents", tags=[_RANGES],
+              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
+    def remove_documents(path: RangePath, body: UpdateRemoveBody):
+        """Delete the named config files from the range and apply the result."""
+        return update_remove(path.range_id, body.files, body.terraform)
+
+    @api.post("/ranges/<range_id>/destroy", summary="Destroy a range", tags=[_RANGES],
+              responses={"202": DestroyAccepted, "400": ProvisionResponse, "404": ProvisionResponse})
+    def destroy_range(path: RangePath, query: DestroyQuery):
+        """Start removing a range's infrastructure.
+
+        The response is returned when the range is `destroying`.
+        Poll `GET /ranges/{range_id}` for `destroyed` or `destroy_failed`.
+        Set `force` to true to destroy a range that is still `building`.
+        """
+        return destroy(path.range_id, query.terraform, query.force)
+
+    @api.get("/images", summary="List images", tags=[_IMAGES],
+             responses={"200": ImageListResponse, "400": ImageListResponse})
+    def list_uploaded_images():
+        """List the Azure managed images uploaded from this machine."""
+        return list_images()
+
+    @api.post("/images", summary="Upload an image", tags=[_IMAGES],
+              responses={"200": UploadResponse, "400": UploadResponse})
+    def upload_azure_image(body: UploadBody):
+        """Upload a VHD and create an Azure managed image from it."""
+        return upload_image(Path(body.vhd), body.region, body.os_type, body.generation)
+
+    @api.delete("/images", summary="Delete an image", tags=[_IMAGES],
+                responses={"200": DeleteImageResponse, "400": DeleteImageResponse, "404": DeleteImageResponse})
+    def delete_uploaded_image(query: DeleteImageQuery):
+        """Delete an uploaded image and the Azure resource group created for it."""
+        return delete_image(query.image)
+
+    return api
+
+
+def _api_error(error: ApiError):
+    return {"error": str(error)}, error.status
+
+
+def _version() -> str:
+    try:
+        return version("attack-range")
+    except PackageNotFoundError:
+        return "3.1.2"

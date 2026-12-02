@@ -18,19 +18,20 @@
 
 - name: Download Apache Tomcat
   get_url:
-    url: https://archive.apache.org/dist/tomcat/tomcat-9/v9.0.98/bin/apache-tomcat-9.0.98.tar.gz
+    url: https://dlcdn.apache.org/tomcat/tomcat-9/v9.0.124/bin/apache-tomcat-9.0.124.tar.gz
     dest: /tmp/apache-tomcat.tar.gz
+    timeout: 60
 
 - name: Extract the tar file to the /opt/tomcat directory
   ansible.builtin.unarchive:
     src: /tmp/apache-tomcat.tar.gz
     dest: /opt/tomcat/
     remote_src: yes
-    creates: /opt/tomcat/apache-tomcat-9.0.98
+    creates: /opt/tomcat/apache-tomcat-9.0.124
 
 - name: Move extracted Tomcat to tomcatapp
   ansible.builtin.command:
-    cmd: mv /opt/tomcat/apache-tomcat-9.0.98 /opt/tomcat/tomcatapp
+    cmd: mv /opt/tomcat/apache-tomcat-9.0.124 /opt/tomcat/tomcatapp
   args:
     creates: /opt/tomcat/tomcatapp
 

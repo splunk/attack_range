@@ -78,10 +78,18 @@ class RangeRecord(BaseModel):
         return to in TRANSITIONS[self.state]
 
     def transition(
-        self, to: RangeState, message: Optional[str] = None, outputs: Optional[dict[str, Any]] = None
+        self,
+        to: RangeState,
+        message: Optional[str] = None,
+        outputs: Optional[dict[str, Any]] = None,
+        force: bool = False,
     ) -> "RangeRecord":
-        """Return a copy in state `to`. `message` becomes the error of a failed state."""
-        if not self.can_transition(to):
+        """Return a copy in state `to`. `message` becomes the error of a failed state.
+
+        `force` allows `building` to become `destroying`. Other transitions stay unchanged.
+        """
+        forced = force and self.state is RangeState.BUILDING and to is RangeState.DESTROYING
+        if not forced and not self.can_transition(to):
             raise InvalidTransition(f"range {self.id} is {self.state} and cannot become {to}")
         now = _now()
         failed = to in (RangeState.BUILD_FAILED, RangeState.DESTROY_FAILED)

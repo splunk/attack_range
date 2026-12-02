@@ -11,8 +11,9 @@ HOME_VARIABLE = "ATTACK_RANGE_HOME"
 class AttackRangeHome:
     """Paths of the home folder.
 
-    config.yaml                  user name and password, asked for on first use
+    config.yaml                  user name, password, and the API key created by `init`
     images.yaml                  managed images created by `upload`
+    templates/<name>/            named range template, as YAML documents and user-data
     ranges/<id>/range.yaml       state record
     ranges/<id>/documents/       copy of the template
     ranges/<id>/keys/            SSH key pair used by AWS servers and the WireGuard gateway
@@ -28,6 +29,7 @@ class AttackRangeHome:
         """Create the folders on first use."""
         self.ranges_dir.mkdir(parents=True, exist_ok=True)
         self.plans_dir.mkdir(parents=True, exist_ok=True)
+        self.templates_dir.mkdir(parents=True, exist_ok=True)
         return self
 
     @property
@@ -37,6 +39,10 @@ class AttackRangeHome:
     @property
     def images_file(self) -> Path:
         return self.root / "images.yaml"
+
+    @property
+    def templates_dir(self) -> Path:
+        return self.root / "templates"
 
     @property
     def ranges_dir(self) -> Path:

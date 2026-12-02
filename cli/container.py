@@ -4,6 +4,7 @@ from typing import Optional
 from dependency_injector import containers, providers
 
 from attack_range.use_cases.build import Build
+from attack_range.use_cases.fail_stale_builds import FailStaleBuilds
 from attack_range.use_cases.destroy import Destroy
 from attack_range.use_cases.get_range import GetRange
 from attack_range.use_cases.list_ranges import ListRanges
@@ -15,6 +16,7 @@ from attack_range.use_cases.list_images import ListUploadedImages
 from attack_range.use_cases.upload_image import UploadImage
 from attack_range_infrastructure.azure_images import AzureCliImageDeleter, AzureCliImageUploader
 from attack_range_infrastructure.guests import AnsibleGuestProvisioner
+from attack_range_infrastructure.processes import DirectoryCommandStopper
 from attack_range_infrastructure.storage import (
     AttackRangeHome,
     FileCyberRangeRepository,
@@ -31,6 +33,7 @@ from cli.presenter import (
     CliListPresenter,
     CliProvisionLog,
     CliProvisionPresenter,
+    CliFailStaleBuildsPresenter,
     CliPrunePresenter,
     CliUploadPresenter,
 )
@@ -88,12 +91,14 @@ class Container(containers.DeclarativeContainer):
         guests=guests,
         operator=operator,
     )
+    range_commands = providers.Singleton(DirectoryCommandStopper, home=home)
     destroy_factory = providers.Factory(
         Destroy,
         output_boundary=output_boundary,
         documents=range_documents,
         store=range_store,
         provisioner=provisioner,
+        commands=range_commands,
     )
     list_factory = providers.Factory(
         ListRanges,
@@ -136,4 +141,10 @@ class Container(containers.DeclarativeContainer):
         output_boundary=prune_output_boundary,
         store=range_store,
         documents=range_documents,
+    )
+    stale_builds_output_boundary = providers.Singleton(CliFailStaleBuildsPresenter)
+    fail_stale_builds_factory = providers.Factory(
+        FailStaleBuilds,
+        output_boundary=stale_builds_output_boundary,
+        store=range_store,
     )

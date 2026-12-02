@@ -84,16 +84,22 @@ def update_remove_action(range_id: UUID, files: tuple[str, ...], terraform_bin: 
     return _exit_code(container)
 
 
-def destroy_action(range_id: UUID, terraform_bin: str, confirm: Optional[Callable[[str], bool]] = None) -> int:
+def destroy_action(
+    range_id: UUID,
+    terraform_bin: str,
+    confirm: Optional[Callable[[str], bool]] = None,
+    force: bool = False,
+) -> int:
     """Destroy the registered range `range_id` and return the exit code.
 
     `confirm` gets a description of the range and returns whether to go on. Without it, the
-    range is destroyed right away.
+    range is destroyed right away. `force` also destroys a range that is still building and
+    stops the terraform, ansible, and ssh processes of that build.
     """
     container = _container(terraform_bin)
     if confirm is not None and not confirm(_describe(container, range_id)):
         return 1
-    container.destroy_factory().execute(DestroyInputDto(range_id=range_id))
+    container.destroy_factory().execute(DestroyInputDto(range_id=range_id, force=force))
     return _exit_code(container)
 
 

@@ -5,7 +5,7 @@ from typing import Optional
 
 from attr import define, field
 
-from attack_range.application.cyber_range import CyberRangeError
+from attack_range.application.cyber_range import CyberRange, CyberRangeError
 from attack_range.application.guest_provisioner import GuestProvisioner, NullGuestProvisioner
 from attack_range.application.overrides import DeployOverrides, override_documents, override_range
 from attack_range.application.operator import NullOperator, Operator
@@ -18,7 +18,7 @@ from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
 from .provision import ProvisionOutputBoundary, ProvisionOutputDto, interruption_message, record_failure
-from .provision_guests import provision_guests
+from .provision_guests import WaitingForVpn, provision_guests
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,14 @@ class BuildInputDto:
     local_state: bool = False
     user_name: str = ""
     sets: tuple = ()
+
+
+@dataclass(frozen=True)
+class PreparedBuild:
+    """A range that is stored as building and still needs its infrastructure."""
+
+    record: RangeRecord
+    cyber_range: CyberRange
 
 
 @define
@@ -45,6 +53,12 @@ class Build:
     _operator: Operator = field(factory=NullOperator)
 
     def execute(self, input_dto: BuildInputDto) -> None:
+        prepared = self.prepare(input_dto)
+        if prepared is not None:
+            self.deploy(input_dto, prepared)
+
+    def prepare(self, input_dto: BuildInputDto) -> Optional[PreparedBuild]:
+        """Register the range and store it as building. A failure is presented and returns None."""
         overrides = DeployOverrides(sets=input_dto.sets)
         try:
             template = override_range(
@@ -55,7 +69,7 @@ class Build:
                 action="build", success=False, location=input_dto.location,
                 provider=input_dto.provider, error=str(error),
             ))
-            return
+            return None
 
         record = RangeRecord.new(
             name=template.name,
@@ -77,37 +91,114 @@ class Build:
             cyber_range = self._documents.load(record.id, record.provider)
         except (CyberRangeError, OSError, ValueError) as error:
             self._present(input_dto, record_failure(self._store, record, RangeState.BUILD_FAILED, str(error)))
-            return
+            return None
         cyber_range = dataclasses.replace(
             cyber_range, local_state=record.local_state, user_name=record.user_name
         )
 
         record = record.transition(RangeState.BUILDING)
         self._store.update(record)
+        return PreparedBuild(record=record, cyber_range=cyber_range)
+
+    def deploy(self, input_dto: BuildInputDto, prepared: PreparedBuild) -> None:
+        """Create the infrastructure and store built or build_failed."""
+        record = prepared.record
+        cyber_range = prepared.cyber_range
         try:
             result = self._provisioner.apply(cyber_range)
         except ProvisionerError as error:
-            self._present(input_dto, record_failure(self._store, record, RangeState.BUILD_FAILED, str(error)))
+            self._fail(input_dto, record, str(error))
             return
         except BaseException as error:
-            record_failure(self._store, record, RangeState.BUILD_FAILED, interruption_message(error))
+            self._fail(input_dto, record, interruption_message(error), present=False)
             raise
 
         if not result.success:
-            record = record_failure(self._store, record, RangeState.BUILD_FAILED, "build failed")
-            self._present(input_dto, record, output=result.output)
+            self._fail(input_dto, record, "build failed", output=result.output)
             return
         try:
             outputs = provision_guests(cyber_range, result.outputs, self._guests, self._operator)
+        except WaitingForVpn as paused:
+            if not self._still_building(record):
+                return
+            record = record.transition(RangeState.WAIT_FOR_VPN, outputs=paused.outputs)
+            self._store.update(record)
+            self._present(input_dto, record, output=result.output)
+            return
         except ProvisionerError as error:
-            self._present(input_dto, record_failure(self._store, record, RangeState.BUILD_FAILED, str(error)))
+            self._fail(input_dto, record, str(error))
             return
         except BaseException as error:
-            record_failure(self._store, record, RangeState.BUILD_FAILED, interruption_message(error))
+            self._fail(input_dto, record, interruption_message(error), present=False)
             raise
+        self._finish(input_dto, record, outputs, result.output)
+
+    def continue_after_vpn(self, record: RangeRecord) -> None:
+        """Provision the servers after the tunnel is up. The record is already building again."""
+        try:
+            cyber_range = self._documents.load(record.id, record.provider)
+        except (CyberRangeError, OSError, ValueError) as error:
+            failed = self._failure(record, str(error))
+            if failed is not None:
+                self._present_record(failed)
+            return
+        cyber_range = dataclasses.replace(
+            cyber_range, local_state=record.local_state, user_name=record.user_name
+        )
+        try:
+            outputs = provision_guests(
+                cyber_range, record.outputs, self._guests, self._operator, reuse_vpn=True
+            )
+        except ProvisionerError as error:
+            failed = self._failure(record, str(error))
+            if failed is not None:
+                self._present_record(failed)
+            return
+        except BaseException as error:
+            self._failure(record, interruption_message(error))
+            raise
+        self._finish(None, record, outputs, "")
+
+    def _still_building(self, record: RangeRecord) -> bool:
+        """False once destroy has moved the range on, so a running build does not overwrite it."""
+        return self._store.get(record.id).state is RangeState.BUILDING
+
+    def _failure(self, record: RangeRecord, message: str) -> RangeRecord | None:
+        if not self._still_building(record):
+            return None
+        return record_failure(self._store, record, RangeState.BUILD_FAILED, message)
+
+    def _fail(
+        self, input_dto: BuildInputDto, record: RangeRecord, message: str, output: str = "", present: bool = True
+    ) -> None:
+        failed = self._failure(record, message)
+        if failed is not None and present:
+            self._present(input_dto, failed, output=output)
+
+    def _finish(
+        self, input_dto: BuildInputDto | None, record: RangeRecord, outputs: dict, output: str
+    ) -> None:
+        if not self._still_building(record):
+            return
         record = record.transition(RangeState.BUILT, outputs=outputs)
         self._store.update(record)
-        self._present(input_dto, record, output=result.output)
+        if input_dto is None:
+            self._present_record(record, output)
+            return
+        self._present(input_dto, record, output=output)
+
+    def _present_record(self, record: RangeRecord, output: str = "") -> None:
+        self._output_boundary.present(ProvisionOutputDto(
+            action="build",
+            success=record.state is RangeState.BUILT,
+            range_id=record.id,
+            cyber_range=record.name,
+            provider=record.provider,
+            state=record.state,
+            output=output,
+            outputs=record.outputs,
+            error=record.error,
+        ))
 
     def _present(self, input_dto: BuildInputDto, record: RangeRecord, output: str = "") -> None:
         self._output_boundary.present(ProvisionOutputDto(

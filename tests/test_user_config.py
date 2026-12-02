@@ -59,6 +59,18 @@ def test_first_run_asks_until_the_name_and_password_are_usable(
     assert ensure_user_config(home) == config
 
 
+def test_asking_for_a_password_keeps_the_stored_api_key(
+    home: AttackRangeHome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.config_file.write_text("user_name: Ada\napi_key: existing-key\n")
+    passwords = iter(["GoodPass1!", "GoodPass1!"])
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": next(passwords))
+
+    assert ensure_user_config(home) == UserConfig("ada", "GoodPass1!", "existing-key")
+    assert yaml.safe_load(home.config_file.read_text())["api_key"] == "existing-key"
+
+
 def test_existing_user_name_asks_only_for_a_password(
     home: AttackRangeHome, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -106,8 +118,11 @@ def test_reset_replaces_the_stored_user_name_and_password(
 
     config = reset_user_config(home)
 
-    assert config == UserConfig("ada", "NewPass1!")
-    assert yaml.safe_load(home.config_file.read_text()) == {"user_name": "ada", "password": "NewPass1!"}
+    assert config.user_name == "ada"
+    assert config.password == "NewPass1!"
+    assert config.api_key is not None and len(config.api_key) >= 32
+    stored = yaml.safe_load(home.config_file.read_text())
+    assert stored == {"user_name": "ada", "password": "NewPass1!", "api_key": config.api_key}
     assert home.config_file.stat().st_mode & 0o777 == 0o600
 
 

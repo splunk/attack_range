@@ -4,9 +4,7 @@ from pathlib import Path
 from typing import get_args
 from uuid import UUID
 
-import yaml
-
-from attack_range.application.overrides import DeployOverrides, FieldOverride
+from attack_range.application.overrides import DeployOverrides, FieldOverride, OverrideError, parse_field_override
 from attack_range.domain.entities.common import Provider
 from cli.actions.get import get_action
 from cli.actions.init import init_action
@@ -85,6 +83,11 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Destroy without asking for confirmation",
     )
+    destroy.add_argument(
+        "--force",
+        action="store_true",
+        help="Destroy a range that is still building, and stop its terraform, ansible, and ssh processes",
+    )
     _terraform_argument(destroy)
 
     list_parser = actions.add_parser("list", help="Show the cyber ranges and their state")
@@ -95,7 +98,7 @@ def main(argv: list[str] | None = None) -> None:
 
     actions.add_parser(
         "init",
-        help="Set or replace the stored user name and password. Refused while a range is built",
+        help="Set or replace the stored user name and password, and print a new API key. Refused while a range is built",
     )
 
     upload = actions.add_parser("upload", help="Publish a local disk image to a cloud provider")
@@ -129,7 +132,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.action == "destroy":
         if not args.yes and not sys.stdin.isatty():
             parser.error("destroy needs --yes when it does not run in a terminal")
-        sys.exit(destroy_action(args.range_id, args.terraform, None if args.yes else _confirm_destroy))
+        sys.exit(destroy_action(
+            args.range_id, args.terraform, None if args.yes else _confirm_destroy, args.force
+        ))
     if args.action == "get":
         sys.exit(get_action(args.range_id))
     if args.action == "init":
@@ -176,15 +181,10 @@ def _overrides(args: argparse.Namespace) -> DeployOverrides:
 
 
 def _set(value: str) -> FieldOverride:
-    target, separator, raw = value.partition("=")
-    path = tuple(target.split("."))
-    if not separator or len(path) < 2 or any(not part for part in path):
-        raise argparse.ArgumentTypeError("expected NAME.PATH=VALUE")
     try:
-        parsed = yaml.safe_load(raw)
-    except yaml.YAMLError as error:
+        return parse_field_override(value)
+    except OverrideError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
-    return FieldOverride(path[0], path[1:], parsed)
 
 
 def _config_files(value: str) -> tuple[str, ...]:

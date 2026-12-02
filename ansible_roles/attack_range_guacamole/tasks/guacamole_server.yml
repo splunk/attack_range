@@ -1,9 +1,10 @@
 ---
 
 - name: Download Guacamole
-  get_url: 
-    url: https://archive.apache.org/dist/guacamole/1.6.0/source/guacamole-server-1.6.0.tar.gz
+  get_url:
+    url: https://dlcdn.apache.org/guacamole/1.6.0/source/guacamole-server-1.6.0.tar.gz
     dest: /tmp/guacamole-server-1.6.0.tar.gz
+    timeout: 60
 
 - name: Extract the source tarball after download
   ansible.builtin.unarchive:

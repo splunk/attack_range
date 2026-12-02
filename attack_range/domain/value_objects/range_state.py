@@ -6,6 +6,7 @@ from enum import StrEnum
 class RangeState(StrEnum):
     CREATED = "created"
     BUILDING = "building"
+    WAIT_FOR_VPN = "wait_for_vpn"
     BUILT = "built"
     BUILD_FAILED = "build_failed"
     DESTROYING = "destroying"
@@ -15,7 +16,8 @@ class RangeState(StrEnum):
 
 TRANSITIONS: dict[RangeState, frozenset[RangeState]] = {
     RangeState.CREATED: frozenset({RangeState.BUILDING, RangeState.BUILD_FAILED}),
-    RangeState.BUILDING: frozenset({RangeState.BUILT, RangeState.BUILD_FAILED}),
+    RangeState.BUILDING: frozenset({RangeState.WAIT_FOR_VPN, RangeState.BUILT, RangeState.BUILD_FAILED}),
+    RangeState.WAIT_FOR_VPN: frozenset({RangeState.BUILDING, RangeState.BUILD_FAILED, RangeState.DESTROYING}),
     RangeState.BUILT: frozenset({RangeState.BUILDING, RangeState.DESTROYING}),
     RangeState.BUILD_FAILED: frozenset({RangeState.BUILDING, RangeState.DESTROYING}),
     RangeState.DESTROYING: frozenset({RangeState.DESTROYED, RangeState.DESTROY_FAILED}),

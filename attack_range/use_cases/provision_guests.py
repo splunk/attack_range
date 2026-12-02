@@ -13,6 +13,14 @@ from attack_range.application.operator import Operator
 from attack_range.application.provisioner import ProvisionerError
 
 
+class WaitingForVpn(Exception):
+    """The gateway is ready and the build stops until the tunnel is enabled."""
+
+    def __init__(self, outputs: dict[str, Any]) -> None:
+        super().__init__("waiting for vpn")
+        self.outputs = outputs
+
+
 def provision_guests(
     cyber_range: CyberRange,
     outputs: dict[str, Any],
@@ -39,8 +47,9 @@ def provision_guests(
             stored["wireguard"] = {**stored["wireguard"], "client_config": str(existing.path)}
         else:
             gateway = guests.provision_gateway(cyber_range, public_ip)
-            operator.connect_vpn(gateway.text)
             stored["wireguard"] = {**stored["wireguard"], "client_config": str(gateway.path)}
+            if operator.connect_vpn(gateway.text) is False:
+                raise WaitingForVpn(stored)
     if addresses:
         guests.provision_servers(cyber_range, addresses)
     return stored

@@ -50,7 +50,11 @@ def test_gateway_ansible_job_supplies_the_role_and_the_range_addresses(tmp_path)
         provider="aws",
     )
     assert "attack_range.wireguard" in (tmp_path / "provision.yml").read_text()
-    assert "roles_path" in (tmp_path / "ansible.cfg").read_text()
+    config = (tmp_path / "ansible.cfg").read_text()
+    assert "roles_path" in config
+    assert "ControlMaster=no" in config
+    assert "ServerAliveInterval=30" in config
+    assert "usetty = False" in config
 
 
 def test_overlay_stays_outside_the_range() -> None:

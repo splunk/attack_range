@@ -19,4 +19,5 @@ def open_container(**config: Any) -> Container:
         print(error, file=sys.stderr)
         raise SystemExit(2) from error
     container.prune_factory().execute(PruneRangesInputDto())
+    container.fail_stale_builds_factory().execute()
     return container

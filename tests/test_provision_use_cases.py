@@ -8,10 +8,11 @@ import pytest
 
 from attack_range.application.cyber_range import CyberRange, CyberRangeError, Document
 from attack_range.application.guest_provisioner import GatewayConfig, GuestProvisioner
-from attack_range.application.operator import HangChoice, Operator
+from attack_range.application.operator import Operator
 from attack_range.application.provisioner import ProvisionResult, Provisioner, ProvisionerError
 from attack_range.application.range_documents import RangeDocuments
 from attack_range.application.repository import CyberRangeRepository
+from attack_range_infrastructure.storage.file_cyber_range_repository import FileCyberRangeRepository
 from attack_range.domain.entities.common import Provider
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
@@ -166,15 +167,24 @@ def build(
 
 
 def destroy(
-    cyber_range: CyberRange, store: InMemoryRangeStore, provisioner: RecordingProvisioner, range_id: UUID
+    cyber_range: CyberRange,
+    store: InMemoryRangeStore,
+    provisioner: RecordingProvisioner,
+    range_id: UUID,
+    force: bool = False,
+    commands: Optional[object] = None,
 ) -> ProvisionOutputDto:
     boundary = RecordingBoundary()
+    kwargs = {}
+    if commands is not None:
+        kwargs["commands"] = commands
     Destroy(
         output_boundary=boundary,
         documents=InMemoryDocuments(cyber_range),
         store=store,
         provisioner=provisioner,
-    ).execute(DestroyInputDto(range_id=range_id))
+        **kwargs,
+    ).execute(DestroyInputDto(range_id=range_id, force=force))
     return boundary.presented
 
 
@@ -252,9 +262,6 @@ def test_build_connects_the_vpn_before_provisioning_servers(
         def confirm_vpn(self, path: Path) -> None:
             events.append(("confirm", path))
 
-        def hung_command(self, title: str, idle_seconds: int, last_line: str, output: int):
-            return HangChoice.ABORT
-
     outputs = {
         "wireguard": {"public_ip": "203.0.113.10", "private_ip": "10.0.1.99"},
         "servers": {"splunk": {"private_ip": "10.0.2.10", "public_ip": None}},
@@ -305,9 +312,6 @@ def test_update_reuses_the_existing_vpn_when_it_is_already_up(cyber_range: Cyber
         def confirm_vpn(self, path: Path) -> None:
             events.append("confirm")
 
-        def hung_command(self, title: str, idle_seconds: int, last_line: str, output: int):
-            return HangChoice.ABORT
-
     outputs = provision_guests(
         dataclasses.replace(cyber_range, provider="aws"),
         {
@@ -349,9 +353,6 @@ def test_update_waits_for_the_existing_vpn_before_provisioning(cyber_range: Cybe
         def confirm_vpn(self, path: Path) -> None:
             events.append(("confirm", path))
             ready["up"] = True
-
-        def hung_command(self, title: str, idle_seconds: int, last_line: str, output: int):
-            return HangChoice.ABORT
 
     provision_guests(
         dataclasses.replace(cyber_range, provider="aws"),
@@ -396,9 +397,6 @@ def test_update_skips_servers_whose_config_did_not_change(cyber_range: CyberRang
 
         def confirm_vpn(self, path: Path) -> None:
             events.append("confirm")
-
-        def hung_command(self, title: str, idle_seconds: int, last_line: str, output: int):
-            return HangChoice.ABORT
 
     provision_guests(
         dataclasses.replace(cyber_range, provider="aws"),
@@ -510,6 +508,33 @@ def test_destroy_keeps_record_and_cleans_code(cyber_range: CyberRange, store: In
     record = store.get(range_id)
     assert record.state is RangeState.DESTROYED
     assert record.outputs == {}
+
+
+def test_force_destroys_a_range_that_is_still_building(store: InMemoryRangeStore, home_root: Path) -> None:
+    cyber_range = FileCyberRangeRepository().load(
+        Path(__file__).resolve().parents[1] / "templates" / "aws" / "ar_aws_splunk_minimal"
+    )
+    range_id = build(cyber_range, store, RecordingProvisioner()).range_id
+    store.update(store.get(range_id).transition(RangeState.BUILDING))
+    stopped: list[UUID] = []
+
+    class Stopper:
+        def stop(self, range_id: UUID) -> None:
+            stopped.append(range_id)
+
+    refused = destroy(cyber_range, store, RecordingProvisioner(), range_id)
+    assert not refused.success
+    assert "cannot become destroying" in refused.error
+    assert stopped == []
+
+    provisioner = RecordingProvisioner()
+    presented = destroy(cyber_range, store, provisioner, range_id, force=True, commands=Stopper())
+
+    assert presented.success
+    assert presented.state is RangeState.DESTROYED
+    assert stopped == [range_id]
+    assert provisioner.actions == ["destroy", "clean"]
+    assert store.get(range_id).history[-2].message == "forced while building"
 
 
 def test_destroy_unknown_range(cyber_range: CyberRange, store: InMemoryRangeStore) -> None:

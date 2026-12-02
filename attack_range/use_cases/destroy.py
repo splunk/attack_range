@@ -1,11 +1,13 @@
 import dataclasses
 from dataclasses import dataclass
+from typing import Optional
 from uuid import UUID
 
-from attr import define
+from attr import define, field
 
 from attack_range.application.cyber_range import CyberRangeError
 from attack_range.application.provisioner import Provisioner, ProvisionerError
+from attack_range.application.range_commands import NullRangeCommands, RangeCommands
 from attack_range.application.range_documents import RangeDocuments
 from attack_range.application.range_store import RangeNotFound, RangeStore
 from attack_range.domain.entities.range_record import InvalidTransition, RangeRecord
@@ -17,6 +19,7 @@ from .provision import ProvisionOutputBoundary, ProvisionOutputDto, interruption
 @dataclass(frozen=True)
 class DestroyInputDto:
     range_id: UUID
+    force: bool = False
 
 
 @define
@@ -27,23 +30,41 @@ class Destroy:
     _documents: RangeDocuments
     _store: RangeStore
     _provisioner: Provisioner
+    _commands: RangeCommands = field(factory=NullRangeCommands)
 
     def execute(self, input_dto: DestroyInputDto) -> None:
+        """Destroy the range and wait until it is destroyed or destroy_failed."""
+        record = self.begin(input_dto)
+        if record is not None:
+            self.finish(record)
+
+    def begin(self, input_dto: DestroyInputDto) -> Optional[RangeRecord]:
+        """Store the range as destroying. A refusal is presented and returns None."""
         try:
             record = self._store.get(input_dto.range_id)
         except RangeNotFound as error:
             self._output_boundary.present(ProvisionOutputDto(
                 action="destroy", success=False, range_id=input_dto.range_id, error=str(error),
             ))
-            return
+            return None
 
+        forced = input_dto.force and record.state is RangeState.BUILDING
         try:
-            record = record.transition(RangeState.DESTROYING)
+            record = record.transition(
+                RangeState.DESTROYING,
+                message="forced while building" if forced else None,
+                force=input_dto.force,
+            )
         except InvalidTransition as error:
             self._present(record, error=str(error))
-            return
+            return None
         self._store.update(record)
+        if input_dto.force:
+            self._commands.stop(record.id)
+        return record
 
+    def finish(self, record: RangeRecord) -> None:
+        """Remove the infrastructure. The record is already destroying."""
         try:
             cyber_range = self._documents.load(record.id, record.provider)
             cyber_range = dataclasses.replace(

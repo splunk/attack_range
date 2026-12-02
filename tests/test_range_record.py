@@ -37,6 +37,20 @@ def test_build_and_destroy_lifecycle() -> None:
     assert record.updated_at >= record.created_at
 
 
+def test_a_build_can_wait_for_the_vpn() -> None:
+    record = new_record().transition(RangeState.BUILDING).transition(RangeState.WAIT_FOR_VPN)
+    resumed = record.transition(RangeState.BUILDING).transition(RangeState.BUILT)
+
+    assert record.state is RangeState.WAIT_FOR_VPN
+    assert resumed.state is RangeState.BUILT
+    assert record.can_transition(RangeState.DESTROYING)
+    building = new_record().transition(RangeState.BUILDING)
+    assert not building.can_transition(RangeState.DESTROYING)
+    forced = building.transition(RangeState.DESTROYING, "forced while building", force=True)
+    assert forced.state is RangeState.DESTROYING
+    assert forced.history[-1].message == "forced while building"
+
+
 def test_transition_returns_a_new_record() -> None:
     record = new_record()
 

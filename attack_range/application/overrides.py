@@ -4,6 +4,7 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
+import yaml
 from pydantic import ValidationError
 from pydantic.alias_generators import to_camel
 
@@ -19,6 +20,23 @@ class FieldOverride:
     target: str
     path: tuple[str, ...]
     value: Any
+
+
+class OverrideError(ValueError):
+    """Raised when a `NAME.PATH=VALUE` override cannot be parsed."""
+
+
+def parse_field_override(value: str) -> FieldOverride:
+    """Parse one `--set` value. `VALUE` is YAML."""
+    target, separator, raw = value.partition("=")
+    path = tuple(target.split("."))
+    if not separator or len(path) < 2 or any(not part for part in path):
+        raise OverrideError("expected NAME.PATH=VALUE")
+    try:
+        parsed = yaml.safe_load(raw)
+    except yaml.YAMLError as error:
+        raise OverrideError(str(error)) from error
+    return FieldOverride(path[0], path[1:], parsed)
 
 
 @dataclass(frozen=True)

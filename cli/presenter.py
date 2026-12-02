@@ -24,6 +24,7 @@ from attack_range.use_cases.get_range import GetRangeOutputBoundary, GetRangeOut
 from attack_range.use_cases.list_images import ListUploadedImagesOutputBoundary, ListUploadedImagesOutputDto
 from attack_range.use_cases.list_ranges import ListRangesOutputBoundary, ListRangesOutputDto
 from attack_range.use_cases.provision import ProvisionOutputBoundary, ProvisionOutputDto
+from attack_range.use_cases.fail_stale_builds import FailStaleBuildsOutputBoundary, FailStaleBuildsOutputDto
 from attack_range.use_cases.prune_ranges import PruneRangesOutputBoundary, PruneRangesOutputDto
 from attack_range.use_cases.upload_image import UploadImageOutputBoundary, UploadImageOutputDto
 
@@ -244,6 +245,25 @@ class CliGetPresenter(GetRangeOutputBoundary):
         return self._presented
 
 
+class CliFailStaleBuildsPresenter(FailStaleBuildsOutputBoundary):
+    """Mention ranges that were building for longer than 90 minutes."""
+
+    def __init__(self) -> None:
+        self._err = _console(stderr=True)
+        self._presented: Optional[FailStaleBuildsOutputDto] = None
+
+    def present(self, dto: FailStaleBuildsOutputDto) -> None:
+        self._presented = dto
+        for record in dto.failed:
+            self._err.print(
+                f"[summary]Marked {escape(record.name)} {record.id} as build_failed "
+                "after building for longer than 90 minutes.[/]"
+            )
+
+    def get_presented_value(self) -> Optional[FailStaleBuildsOutputDto]:
+        return self._presented
+
+
 class CliPrunePresenter(PruneRangesOutputBoundary):
     """Mention deleted ranges on stderr, so the output of the command itself stays clean."""
 
@@ -266,6 +286,7 @@ class CliPrunePresenter(PruneRangesOutputBoundary):
 
 
 _STATE_STYLE = {
+    RangeState.WAIT_FOR_VPN: "summary",
     RangeState.BUILT: "ok",
     RangeState.BUILD_FAILED: "error",
     RangeState.DESTROY_FAILED: "error",
