@@ -6,6 +6,7 @@ from uuid import UUID
 
 from attack_range.application.overrides import DeployOverrides, FieldOverride, OverrideError, parse_field_override
 from attack_range.domain.entities.common import Provider
+from attack_range.use_cases.share import ShareError, parse_source
 from cli.actions.get import get_action
 from cli.actions.init import init_action
 from cli.actions.list import list_action
@@ -14,7 +15,8 @@ from cli.actions.upload import upload_azure_action, upload_delete_action, upload
 from cli.actions.provision import (
     build_action,
     destroy_action,
-    plan_action,
+    share_action,
+    unshare_action,
     update_action,
     update_change_action,
     update_remove_action,
@@ -29,20 +31,19 @@ def main(argv: list[str] | None = None) -> None:
     )
     actions = parser.add_subparsers(dest="action", required=True)
 
-    plan = actions.add_parser("plan", help="Show what build would create, without registering anything")
-    _template_arguments(plan)
-    _override_arguments(plan)
-    _terraform_argument(plan)
-
     build = actions.add_parser("build", help="Register a template as a new cyber range and create it")
     _template_arguments(build)
     _override_arguments(build)
+    build.add_argument(
+        "--name",
+        help="Name stored for this range. Optional. Without it, the template network name is used. "
+        "Cloud resources keep the network name",
+    )
     build.add_argument(
         "--local-state",
         action="store_true",
         help="Keep Terraform state in the range folder instead of S3 or Azure Blob Storage",
     )
-    _terraform_argument(build)
 
     update = actions.add_parser("update", help="Add, change, or remove config in a cyber range")
     update_commands = update.add_subparsers(dest="update_action", required=True)
@@ -56,14 +57,19 @@ def main(argv: list[str] | None = None) -> None:
     )
     _override_arguments(add)
     _terraform_argument(add)
-    change = update_commands.add_parser("change", help="Apply a modified file or folder of existing documents")
+    change = update_commands.add_parser(
+        "change", help="Apply a modified file or folder of existing documents, or --set fields in place"
+    )
     change.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
     change.add_argument(
         "location",
         type=Path,
+        nargs="?",
         metavar="PATH",
-        help="A modified .yaml file, or a directory of them, already in the range",
+        help="A modified .yaml file, or a directory of them, already in the range. "
+        "Optional with --set, which then edits the documents stored for the range",
     )
+    _override_arguments(change)
     _terraform_argument(change)
     remove = update_commands.add_parser("remove", help="Remove config files and apply the result")
     remove.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
@@ -74,6 +80,42 @@ def main(argv: list[str] | None = None) -> None:
         help="Comma-separated config file names, as shown by get",
     )
     _terraform_argument(remove)
+
+    share = actions.add_parser(
+        "share",
+        help="Give someone their own WireGuard configuration for a built range, "
+        "and open the perimeter to their address when it does not admit it yet",
+    )
+    share.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
+    share.add_argument(
+        "name", metavar="NAME", help="Who the range is shared with, such as alice. Lowercase letters, digits, and hyphens"
+    )
+    share_source = share.add_mutually_exclusive_group(required=True)
+    share_source.add_argument(
+        "--source",
+        type=_source,
+        metavar="IP",
+        help="Public address or prefix they connect from, such as 198.51.100.4 or 198.51.100.0/24. "
+        "0.0.0.0 means anywhere",
+    )
+    share_source.add_argument(
+        "--anywhere",
+        action="store_const",
+        const=parse_source("0.0.0.0/0"),
+        dest="source",
+        help="Open the perimeter to every address (0.0.0.0/0)",
+    )
+    _terraform_argument(share)
+
+    unshare = actions.add_parser("unshare", help="Revoke a share and delete its WireGuard keys on the gateway")
+    unshare.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
+    unshare.add_argument("name", metavar="NAME", help="Share to revoke, as shown by get")
+    unshare.add_argument(
+        "--keep-source",
+        action="store_true",
+        help="Leave the perimeter as it is, even when the share opened it for this address",
+    )
+    _terraform_argument(unshare)
 
     destroy = actions.add_parser("destroy", help="Remove all infrastructure of a cyber range")
     destroy.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
@@ -86,7 +128,7 @@ def main(argv: list[str] | None = None) -> None:
     destroy.add_argument(
         "--force",
         action="store_true",
-        help="Destroy a range that is still building, and stop its terraform, ansible, and ssh processes",
+        help="Destroy a range that is still building or destroying, and stop its terraform, ansible, and ssh processes",
     )
     _terraform_argument(destroy)
 
@@ -119,16 +161,20 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     args = parser.parse_args(argv)
-    if args.action == "plan":
-        sys.exit(plan_action(args.location, args.provider, args.terraform, _overrides(args)))
     if args.action == "build":
-        sys.exit(build_action(args.location, args.provider, args.local_state, args.terraform, _overrides(args)))
+        sys.exit(build_action(args.location, args.provider, args.local_state, _overrides(args), args.name))
     if args.action == "update" and args.update_action == "add":
         sys.exit(update_action(args.range_id, args.location, args.terraform, _overrides(args)))
     if args.action == "update" and args.update_action == "change":
-        sys.exit(update_change_action(args.range_id, args.location, args.terraform))
+        if args.location is None and not args.set:
+            parser.error("update change needs PATH or --set")
+        sys.exit(update_change_action(args.range_id, args.location, args.terraform, _overrides(args)))
     if args.action == "update":
         sys.exit(update_remove_action(args.range_id, args.files, args.terraform))
+    if args.action == "share":
+        sys.exit(share_action(args.range_id, args.name, args.source, args.terraform))
+    if args.action == "unshare":
+        sys.exit(unshare_action(args.range_id, args.name, args.keep_source, args.terraform))
     if args.action == "destroy":
         if not args.yes and not sys.stdin.isatty():
             parser.error("destroy needs --yes when it does not run in a terminal")
@@ -184,6 +230,13 @@ def _set(value: str) -> FieldOverride:
     try:
         return parse_field_override(value)
     except OverrideError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _source(value: str):
+    try:
+        return parse_source(value)
+    except ShareError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
 
 

@@ -1,0 +1,4 @@
+body { font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d2330; }
+main { max-width: 40rem; margin: 4rem auto; padding: 0 1.5rem; line-height: 1.6; }
+h1 { font-size: 1.8rem; }
+a { color: #0b5cad; }

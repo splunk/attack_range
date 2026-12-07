@@ -1,0 +1,34 @@
+- name: Install nginx, MariaDB, PHP, and certbot
+  become: true
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name:
+      - nginx
+      - mariadb-server
+      - mariadb-client
+      - unzip
+      - git
+      - certbot
+      - python3-certbot-nginx
+      - "php{{ matomo_php_version }}-fpm"
+      - "php{{ matomo_php_version }}-cli"
+      - "php{{ matomo_php_version }}-mysql"
+      - "php{{ matomo_php_version }}-gd"
+      - "php{{ matomo_php_version }}-xml"
+      - "php{{ matomo_php_version }}-mbstring"
+      - "php{{ matomo_php_version }}-curl"
+      - "php{{ matomo_php_version }}-zip"
+      - "php{{ matomo_php_version }}-intl"
+    state: present
+
+- name: Start services
+  become: true
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - mariadb
+    - nginx
+    - "php{{ matomo_php_version }}-fpm"

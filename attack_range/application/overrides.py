@@ -1,4 +1,4 @@
-"""Replace document fields for one plan, build, or update add."""
+"""Replace document fields for one build or update add."""
 
 import dataclasses
 from dataclasses import dataclass
@@ -54,12 +54,7 @@ def override_range(cyber_range: CyberRange, overrides: DeployOverrides) -> Cyber
     """Return the range with the overrides applied. Bindings of other providers stay out of the result."""
     if not overrides.any:
         return cyber_range
-    documents = [
-        cyber_range.network,
-        cyber_range.network_binding,
-        *cyber_range.servers,
-        *cyber_range.server_bindings.values(),
-    ]
+    documents = cyber_range.documents
     updated = assemble_cyber_range(
         override_documents(documents, cyber_range.provider, overrides),
         cyber_range.provider,

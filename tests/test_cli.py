@@ -1,7 +1,6 @@
 import json
 import re
 import subprocess
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -65,52 +64,6 @@ def test_first_run_creates_home(home_root: Path, capsys: pytest.CaptureFixture[s
     assert "No cyber ranges" in capsys.readouterr().out
 
 
-def test_plan_registers_nothing(
-    home_root: Path, ar_template_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
-) -> None:
-    code = run_cli(["plan", str(ar_template_dir)])
-
-    assert code == 0
-    assert [call[0] for call in terraform_calls] == ["init", "plan"]
-    assert terraform_calls[0] == ["init", "-input=false", "-no-color"]
-    assert (home_root / "plans" / "ar-aws" / "main.tf.json").is_file()
-    assert list((home_root / "ranges").iterdir()) == []
-    out = capsys.readouterr().out
-    assert "terraform plan" in out
-    assert "ar on aws  planned" in out
-
-
-def test_plan_applies_region_and_perimeter_overrides(
-    home_root: Path, lab_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
-) -> None:
-    code = run_cli([
-        "plan", str(lab_dir), "--provider", "aws",
-        "--set", "*.spec.location=eu-west-2",
-        "--set", "lab.spec.perimeter.sources=[198.51.100.4/32, 203.0.113.8/32]",
-    ])
-
-    assert code == 0
-    rendered = (home_root / "plans" / "lab-aws" / "main.tf.json").read_text()
-    assert "eu-west-2" in rendered
-    assert "198.51.100.4/32" in rendered and "203.0.113.8/32" in rendered
-    assert list((home_root / "ranges").iterdir()) == []
-    assert "planned" in capsys.readouterr().out
-
-
-def test_plan_rejects_a_perimeter_inside_the_address_space(
-    home_root: Path, lab_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
-) -> None:
-    code = run_cli([
-        "plan", str(lab_dir), "--provider", "aws",
-        "--set", "lab.spec.perimeter.sources=[10.0.1.10/32]",
-    ])
-
-    assert code == 1
-    assert "inside the address space" in capsys.readouterr().err
-    assert terraform_calls == []
-    assert list((home_root / "ranges").iterdir()) == []
-
-
 def test_build_list_destroy(
     home_root: Path, ar_template_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -136,36 +89,50 @@ def test_build_list_destroy(
     assert "ar on aws  destroyed" in capsys.readouterr().out
     assert terraform_calls[0] == ["init", "-input=false", "-no-color"]
     assert terraform_calls[-1][0] == "destroy"
-    assert record(home_root, range_id)["state"] == "destroyed"
-    assert not (folder / "terraform").exists()
-    assert (folder / "documents").is_dir()
+    assert not folder.exists()
 
     assert run_cli(["list"]) == 0
     listed = capsys.readouterr().out
     assert str(range_id) not in listed
-    assert "1 destroyed range hidden" in listed
-    assert run_cli(["list", "--all"]) == 0
-    assert str(range_id) in capsys.readouterr().out
+    assert "destroyed range hidden" not in listed
 
 
-def test_old_destroyed_ranges_are_deleted(
+def test_a_destroyed_range_left_on_disk_is_deleted(home_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    destroyed = (
+        RangeRecord.new(name="old", provider="aws", location="eu-west-1", source="tmp/ar")
+        .transition(RangeState.BUILDING)
+        .transition(RangeState.BUILT)
+        .transition(RangeState.DESTROYING)
+        .transition(RangeState.DESTROYED)
+    )
+    YamlRangeStore(AttackRangeHome(home_root)).create(destroyed)
+    keys = home_root / "ranges" / str(destroyed.id) / "keys"
+    keys.mkdir()
+    (keys / "id_rsa").write_text("secret")
+    capsys.readouterr()
+
+    assert run_cli(["list"]) == 0
+
+    captured = capsys.readouterr()
+    assert "Deleted 1 destroyed range." in captured.err
+    assert not (home_root / "ranges" / str(destroyed.id)).exists()
+    assert str(destroyed.id) not in captured.out
+
+
+def test_destroyed_ranges_are_deleted(
     home_root: Path, ar_template_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
 ) -> None:
     old, recent = build_range(ar_template_dir, capsys), build_range(ar_template_dir, capsys)
     for range_id in (old, recent):
         assert run_cli(["destroy", str(range_id), "--yes"]) == 0
-    record_file = home_root / "ranges" / str(old) / "range.yaml"
-    stored = yaml.safe_load(record_file.read_text())
-    stored["updated_at"] = (datetime.now(UTC) - timedelta(days=31)).isoformat()
-    record_file.write_text(yaml.safe_dump(stored, sort_keys=False))
+        assert not (home_root / "ranges" / str(range_id)).exists()
     capsys.readouterr()
 
     assert run_cli(["list", "--all"]) == 0
 
     captured = capsys.readouterr()
-    assert "Deleted 1 range destroyed more than 30 days ago" in captured.err
-    assert not (home_root / "ranges" / str(old)).exists()
-    assert str(old) not in captured.out and str(recent) in captured.out
+    assert "Deleted" not in captured.err
+    assert str(old) not in captured.out and str(recent) not in captured.out
 
 
 def test_update_reports_a_modified_parameter(
@@ -425,8 +392,16 @@ def test_init_without_a_terminal_keeps_the_stored_config(
     assert "needs a terminal" in capsys.readouterr().err
 
 
+def test_build_rejects_a_bad_name(terraform_calls, capsys: pytest.CaptureFixture[str]) -> None:
+    code = run_cli(["build", "unused", "--name", "Bad Name"])
+
+    assert code == 1
+    assert terraform_calls == []
+    assert "lowercase letter or digit" in capsys.readouterr().err
+
+
 def test_invalid_template_fails(lab_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]) -> None:
-    code = run_cli(["plan", str(lab_dir)])
+    code = run_cli(["build", str(lab_dir)])
 
     assert code == 1
     assert terraform_calls == []

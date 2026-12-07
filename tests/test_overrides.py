@@ -47,10 +47,10 @@ def test_set_rejects_an_unknown_document(lab_dir: Path) -> None:
 def test_build_accepts_set(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict = {}
 
-    def execute(self, input_dto) -> None:
+    def prepare(self, input_dto) -> None:
         captured["sets"] = input_dto.sets
 
-    monkeypatch.setattr(Build, "execute", execute)
+    monkeypatch.setattr(Build, "prepare", prepare)
 
     with pytest.raises(SystemExit):
         main(["build", "unused", "--set", f"ftd-azure.spec.azure.imageId={IMAGE}"])

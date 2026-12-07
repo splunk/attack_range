@@ -1,3 +1,4 @@
+from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Callable, Optional
 from uuid import UUID
@@ -7,50 +8,35 @@ from attack_range.domain.entities.common import Provider
 from attack_range.application.overrides import DeployOverrides
 from attack_range.use_cases.build import BuildInputDto
 from attack_range.use_cases.destroy import DestroyInputDto
-from attack_range.use_cases.plan import PlanInputDto
+from attack_range.use_cases.share import ShareInputDto, ShareRequest, UnshareInputDto
 from attack_range.use_cases.update import UpdateInputDto
 from attack_range_infrastructure.storage import UserConfig, UserConfigError
 from cli.actions.common import open_container
+from cli.command_logs import run_range_command
 from cli.container import Container
-
-
-def plan_action(
-    location: Path,
-    provider: Optional[Provider],
-    terraform_bin: str,
-    overrides: DeployOverrides = DeployOverrides(),
-) -> int:
-    """Plan the template at `location` without registering it and return the exit code."""
-    container = _container(terraform_bin)
-    container.plan_factory().execute(
-        PlanInputDto(
-            location=location,
-            provider=provider,
-            user_name=_user_name(container),
-            sets=overrides.sets,
-        )
-    )
-    return _exit_code(container)
 
 
 def build_action(
     location: Path,
     provider: Optional[Provider],
     local_state: bool,
-    terraform_bin: str,
     overrides: DeployOverrides = DeployOverrides(),
+    name: Optional[str] = None,
 ) -> int:
     """Register the template at `location` as a new range, build it, and return the exit code."""
-    container = _container(terraform_bin)
-    container.build_factory().execute(
-        BuildInputDto(
-            location=location,
-            provider=provider,
-            local_state=local_state,
-            user_name=_user_name(container),
-            sets=overrides.sets,
-        )
+    container = _container("terraform")
+    use_case = container.build_factory()
+    requested = BuildInputDto(
+        location=location,
+        provider=provider,
+        local_state=local_state,
+        user_name=_user_name(container),
+        sets=overrides.sets,
+        name=name,
     )
+    prepared = use_case.prepare(requested)
+    if prepared is not None:
+        run_range_command(container, prepared.record, "build", lambda: use_case.deploy(requested, prepared))
     return _exit_code(container)
 
 
@@ -62,25 +48,47 @@ def update_action(
 ) -> int:
     """Merge the documents at `location` into the range and apply the result."""
     container = _container(terraform_bin)
-    container.update_factory().execute(UpdateInputDto(
-        range_id=range_id,
-        location=location,
-        sets=overrides.sets,
-    ))
-    return _exit_code(container)
+    return _update(container, UpdateInputDto(range_id=range_id, location=location, sets=overrides.sets))
 
 
-def update_change_action(range_id: UUID, location: Path, terraform_bin: str) -> int:
-    """Apply the modified documents at `location`. Each one must already be in the range."""
+def update_change_action(
+    range_id: UUID,
+    location: Optional[Path],
+    terraform_bin: str,
+    overrides: DeployOverrides = DeployOverrides(),
+) -> int:
+    """Apply the modified documents at `location`, then `overrides`. Each document must already be in the range."""
     container = _container(terraform_bin)
-    container.update_factory().execute(UpdateInputDto(range_id=range_id, location=location, mode="change"))
-    return _exit_code(container)
+    return _update(
+        container,
+        UpdateInputDto(range_id=range_id, location=location, mode="change", sets=overrides.sets),
+    )
 
 
 def update_remove_action(range_id: UUID, files: tuple[str, ...], terraform_bin: str) -> int:
     """Remove the named config files from the range and apply the result."""
     container = _container(terraform_bin)
-    container.update_factory().execute(UpdateInputDto(range_id=range_id, files=files))
+    return _update(container, UpdateInputDto(range_id=range_id, files=files))
+
+
+def share_action(range_id: UUID, name: str, source: IPv4Network, terraform_bin: str) -> int:
+    """Give `name` a WireGuard configuration and open the perimeter to `source` when it needs it."""
+    container = _container(terraform_bin)
+    return _share(container, ShareInputDto(range_id=range_id, name=name, source=source))
+
+
+def unshare_action(range_id: UUID, name: str, keep_source: bool, terraform_bin: str) -> int:
+    """Revoke the share `name`, and close the perimeter it opened unless `keep_source`."""
+    container = _container(terraform_bin)
+    return _share(container, UnshareInputDto(range_id=range_id, name=name, keep_source=keep_source))
+
+
+def _share(container: Container, requested: ShareRequest) -> int:
+    use_case = container.share_factory()
+    prepared = use_case.begin(requested)
+    if prepared is not None:
+        action = "share" if isinstance(requested, ShareInputDto) else "unshare"
+        run_range_command(container, prepared.record, action, lambda: use_case.finish(prepared))
     return _exit_code(container)
 
 
@@ -99,7 +107,19 @@ def destroy_action(
     container = _container(terraform_bin)
     if confirm is not None and not confirm(_describe(container, range_id)):
         return 1
-    container.destroy_factory().execute(DestroyInputDto(range_id=range_id, force=force))
+    use_case = container.destroy_factory()
+    record = use_case.begin(DestroyInputDto(range_id=range_id, force=force))
+    if record is not None:
+        run_range_command(container, record, "destroy", lambda: use_case.finish(record))
+    return _exit_code(container)
+
+
+def _update(container: Container, requested: UpdateInputDto) -> int:
+    """Store the document change, then apply it with its output in the range log."""
+    use_case = container.update_factory()
+    prepared = use_case.begin(requested)
+    if prepared is not None:
+        run_range_command(container, prepared.record, "update", lambda: use_case.finish(prepared))
     return _exit_code(container)
 
 

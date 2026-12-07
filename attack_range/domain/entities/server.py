@@ -13,6 +13,7 @@ RoleName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(\.[\w-]+)?$")]
 HttpsUrl = Annotated[AnyUrl, UrlConstraints(allowed_schemes=["https"])]
 Revision = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][\w.-]*$")]
 GroupName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][\w.-]*$")]
+OutputKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 
 
 class Winrm(SpecModel):
@@ -97,6 +98,11 @@ class AnsibleStep(SpecModel):
     after: list[Name] = Field(default_factory=list)
     """Servers whose provisioning must finish before this server starts."""
     vars: dict[str, Any] = Field(default_factory=dict)
+    """Role variables. Values may reference `${server.<name>.publicIp|privateIp}` and
+    `${service.<name>.<attribute>}`."""
+    outputs: list[OutputKey] = Field(default_factory=list)
+    """Keys of the `ar_outputs` fact the role sets. Managed services read them as
+    `${output.<server>.<key>}`."""
 
     @model_validator(mode="after")
     def _repository_fields(self) -> "AnsibleStep":
@@ -113,6 +119,7 @@ class AnsibleStep(SpecModel):
         require_unique("group", list(self.groups))
         require_unique("collection", list(self.collections))
         require_unique("followed server", list(self.after))
+        require_unique("output", list(self.outputs))
         return self
 
 
@@ -136,6 +143,36 @@ PythonStep = Annotated[Union[LocalPythonStep, RemotePythonStep], Field(discrimin
 ProvisioningStep = Annotated[Union[AnsibleStep, PythonStep], Field(discriminator="type")]
 
 
+ServiceScheme = Literal["http", "https", "ssh", "rdp"]
+
+DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443, "ssh": 22, "rdp": 3389}
+"""Port each service scheme uses when `port` is omitted."""
+
+
+class Service(SpecModel):
+    """A service on the guest that the web console links to. Display only: nothing is provisioned.
+
+    The host comes from the server's addresses after the build. `$USER$` and `$PASSWORD$`
+    in `username` and `password` are replaced from the home config.
+    """
+
+    name: str = Field(min_length=1)
+    scheme: ServiceScheme = "https"
+    port: Optional[int] = Field(default=None, ge=1, le=65535)
+    """Defaults to the scheme's standard port."""
+    path: str = "/"
+    address: Literal["auto", "public", "private"] = "auto"
+    """Which server address the link uses. `auto` uses the public address when there is one."""
+    username: Optional[str] = Field(default=None, min_length=1)
+    password: Optional[str] = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _absolute_path(self) -> "Service":
+        if not self.path.startswith("/"):
+            raise ValueError("service path starts with /")
+        return self
+
+
 class ServerSpec(SpecModel):
     """Body of a Server document."""
 
@@ -144,6 +181,8 @@ class ServerSpec(SpecModel):
     interfaces: list[Interface] = Field(min_length=1)
     bootstrap: Optional[Bootstrap] = None
     provisioning: list[ProvisioningStep] = Field(default_factory=list)
+    services: list[Service] = Field(default_factory=list)
+    """Services the web console lists with a link and credentials."""
 
     @property
     def primary_interface(self) -> Interface:
@@ -151,8 +190,9 @@ class ServerSpec(SpecModel):
         return self.interfaces[0]
 
     @model_validator(mode="after")
-    def _unique_interfaces(self) -> "ServerSpec":
+    def _unique_names(self) -> "ServerSpec":
         require_unique("interface", [interface.name for interface in self.interfaces])
+        require_unique("service", [service.name for service in self.services])
         return self
 
 

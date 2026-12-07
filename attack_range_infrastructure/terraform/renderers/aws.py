@@ -10,6 +10,7 @@ from attack_range.domain.entities.server_binding import AwsServerBindingSpec, Aw
 
 from ..wireguard import WireGuardError, access_sources, listen_port, load_gateway, overlay_network
 
+from .services import render_services
 from .base import (
     RenderError,
     Renderer,
@@ -58,6 +59,8 @@ class AwsRenderer(Renderer):
         self._wireguard(doc, cyber_range)
         doc.add_output("vpc_id", ref("aws_vpc", VPC, "id"))
         doc.add_output("servers", servers)
+        if cyber_range.services:
+            doc.add_output("services", render_services(doc, cyber_range))
         return doc.to_dict()
 
     def _network(self, doc: TerraformDocument, cyber_range: CyberRange) -> None:

@@ -1,0 +1,41 @@
+apiVersion: v0.1
+kind: Server
+metadata:
+  name: matomo
+spec:
+  network: ar
+  access:
+    username: ubuntu
+  provisioning:
+    - type: ansible
+      role: attack_range_matomo
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_matomo
+      # The role sets ar_outputs; the website reads these as ${output.matomo.<key>}.
+      outputs:
+        - site_id
+        - url
+      vars:
+        ansible_python_interpreter: /usr/bin/python3
+        matomo_domain: ${server.matomo.publicIp}.sslip.io
+        matomo_site_name: Attack Range Website
+        matomo_site_url: ${service.website.url}
+        matomo_admin_user: admin
+        matomo_admin_password: $PASSWORD$
+
+  services:
+    - name: Matomo
+      scheme: https
+      address: public
+      username: admin
+      password: $PASSWORD$
+
+  interfaces:
+    - name: eth0
+      segment: public
+      address: 10.0.1.20
+      public: true
+      filters:
+        - web
+        - internal

@@ -14,8 +14,8 @@ class ErrorResponse(BaseModel):
     error: str
 
 
-class PlanBody(BaseModel):
-    """What `attack-range plan` accepts."""
+class BuildBody(BaseModel):
+    """What `attack-range build` accepts."""
 
     location: str | None = Field(
         None, description="Path to a template .yaml file, or a directory of them, on this machine"
@@ -25,6 +25,40 @@ class PlanBody(BaseModel):
         None,
         description="Provider whose bindings to use. Required when the documents bind more than one",
     )
+    sets: list[str] = Field(
+        default_factory=list,
+        description="Field replacements, each NAME.PATH=VALUE, the same as --set. VALUE is YAML",
+    )
+    local_state: bool = Field(
+        False,
+        description="Keep Terraform state in the range folder instead of S3 or Azure Blob Storage",
+    )
+    name: str | None = Field(
+        None,
+        description="Name stored for this range. Optional. The template network name is used when this is omitted. "
+        "Cloud resources keep the network name",
+    )
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "BuildBody":
+        if (self.location is None) == (self.template is None):
+            raise ValueError("Send either location or template.")
+        return self
+
+
+_DOCUMENTS_DESCRIPTION = (
+    "Config files sent in the request instead of a path: file name to text. "
+    "Names end in .yaml, .yml, or .json. JSON is read as YAML"
+)
+
+
+class UpdateAddBody(BaseModel):
+    """What `attack-range update add` accepts."""
+
+    location: str | None = Field(
+        None, description="A .yaml file, or a directory of them, to merge into the range"
+    )
+    documents: dict[str, str] | None = Field(None, description=_DOCUMENTS_DESCRIPTION)
     terraform: str = Field("terraform", description="Terraform binary to run")
     sets: list[str] = Field(
         default_factory=list,
@@ -32,36 +66,59 @@ class PlanBody(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _one_source(self) -> "PlanBody":
-        if (self.location is None) == (self.template is None):
-            raise ValueError("Send either location or template.")
+    def _one_source(self) -> "UpdateAddBody":
+        if (self.location is None) == (self.documents is None):
+            raise ValueError("Send either location or documents.")
         return self
-
-
-class BuildBody(PlanBody):
-    """What `attack-range build` accepts."""
-
-    local_state: bool = Field(
-        False,
-        description="Keep Terraform state in the range folder instead of S3 or Azure Blob Storage",
-    )
-
-
-class UpdateAddBody(BaseModel):
-    """What `attack-range update add` accepts."""
-
-    location: str = Field(description="A .yaml file, or a directory of them, to merge into the range")
-    terraform: str = Field("terraform", description="Terraform binary to run")
-    sets: list[str] = Field(
-        default_factory=list,
-        description="Field replacements, each NAME.PATH=VALUE, the same as --set. VALUE is YAML",
-    )
 
 
 class UpdateChangeBody(BaseModel):
     """What `attack-range update change` accepts."""
 
-    location: str = Field(description="A modified .yaml file, or a directory of them, already in the range")
+    location: str | None = Field(
+        None,
+        description="A modified .yaml file, or a directory of them, already in the range. "
+        "Optional with sets, which then edit the documents stored for the range",
+    )
+    documents: dict[str, str] | None = Field(None, description=_DOCUMENTS_DESCRIPTION)
+    terraform: str = Field("terraform", description="Terraform binary to run")
+    sets: list[str] = Field(
+        default_factory=list,
+        description="Field replacements, each NAME.PATH=VALUE, the same as --set. VALUE is YAML. "
+        "For example ar.spec.perimeter={sources: [198.51.100.4/32]}",
+    )
+
+    @model_validator(mode="after")
+    def _source_or_sets(self) -> "UpdateChangeBody":
+        if self.location is not None and self.documents is not None:
+            raise ValueError("Send location or documents, not both.")
+        if self.location is None and self.documents is None and not self.sets:
+            raise ValueError("Send location, documents, sets, or a source with sets.")
+        return self
+
+
+class ShareBody(BaseModel):
+    """What `attack-range share` accepts."""
+
+    name: str = Field(
+        description="Who the range is shared with, such as alice. 1 to 32 lowercase letters, digits, or hyphens",
+        examples=["alice"],
+    )
+    source: str = Field(
+        description="Public IPv4 address or prefix they connect from, such as 198.51.100.4 or "
+        "198.51.100.0/24. 0.0.0.0 or 0.0.0.0/0 opens the perimeter to every address",
+        examples=["198.51.100.4"],
+    )
+    terraform: str = Field("terraform", description="Terraform binary to run")
+
+
+class UnshareBody(BaseModel):
+    """What `attack-range unshare` accepts."""
+
+    name: str = Field(description="Share to revoke, as listed in the range's shares")
+    keep_source: bool = Field(
+        False, description="Leave the perimeter as it is, even when the share opened it for this address"
+    )
     terraform: str = Field("terraform", description="Terraform binary to run")
 
 
@@ -83,7 +140,7 @@ class DestroyQuery(TerraformQuery):
 
     force: bool = Field(
         False,
-        description="Destroy a range that is still building, and stop its terraform, ansible, and ssh processes",
+        description="Destroy a range that is still building or destroying, and stop its terraform, ansible, and ssh processes",
     )
 
 
@@ -102,15 +159,26 @@ class RangePath(BaseModel):
 class TemplateBody(BaseModel):
     """A named range template. Documents use the same fields as the YAML range config."""
 
-    name: str = Field(description="Unique template name. Used later as template on plan and build")
+    name: str = Field(description="Unique template name. Used later as template on build")
     documents: list[dict[str, Any]] = Field(
-        min_length=1,
+        default_factory=list,
         description="Network, NetworkBinding, Server, and ServerBinding documents, in camelCase",
+    )
+    document_files: dict[str, str] = Field(
+        default_factory=dict,
+        description="Config files keyed by file name (.yaml, .yml, or .json), as written in a range folder. "
+        "Each file can hold several YAML documents",
     )
     files: dict[str, str] = Field(
         default_factory=dict,
         description="Bootstrap files keyed by file name, such as win.ps1",
     )
+
+    @model_validator(mode="after")
+    def _some_documents(self) -> "TemplateBody":
+        if not self.documents and not self.document_files:
+            raise ValueError("Send documents or document_files.")
+        return self
 
 
 class TemplateSummary(BaseModel):
@@ -129,6 +197,9 @@ class TemplateDetail(TemplateSummary):
     """The documents and bootstrap files stored for one template."""
 
     documents: list[dict[str, Any]]
+    document_files: dict[str, str] = Field(
+        default_factory=dict, description="The config files as written, keyed by file name"
+    )
     files: dict[str, str]
 
 
@@ -177,13 +248,27 @@ class ConfigChangeModel(BaseModel):
 class BuildAccepted(BaseModel):
     """A deploy that is registered and still running. Poll GET /ranges/{range_id} for the later state."""
 
-    action: Literal["build"] = "build"
+    action: Literal["build", "continue"] = "build"
     range_id: str
     name: str
     provider: str
     state: str = Field(
         description="building while infrastructure is created. GET then shows wait_for_vpn, built, or build_failed"
     )
+    log_id: str = Field(description="Command log to follow with GET /ranges/{range_id}/logs/{log_id}")
+
+
+class UpdateAccepted(BaseModel):
+    """An update, share, or unshare that has started. Poll GET /ranges/{range_id} for the later state."""
+
+    action: Literal["update", "share", "unshare"] = "update"
+    range_id: str
+    name: str
+    provider: str
+    state: str = Field(
+        description="building while the changed documents are applied. GET then shows built or build_failed"
+    )
+    log_id: str = Field(description="Command log to follow with GET /ranges/{range_id}/logs/{log_id}")
 
 
 class DestroyAccepted(BaseModel):
@@ -193,11 +278,12 @@ class DestroyAccepted(BaseModel):
     range_id: str
     name: str
     provider: str
-    state: str = Field(description="destroying while infrastructure is removed. GET then shows destroyed or destroy_failed")
+    state: str = Field(description="destroying while infrastructure is removed. The range is then deleted, or GET shows destroy_failed")
+    log_id: str = Field(description="Command log to follow with GET /ranges/{range_id}/logs/{log_id}")
 
 
 class ProvisionResponse(BaseModel):
-    """Result of plan, build, update, or destroy."""
+    """Result of build, update, or destroy."""
 
     action: str
     success: bool
@@ -245,7 +331,20 @@ class SegmentView(BaseModel):
 class NetworkView(BaseModel):
     name: str
     cidr: str
+    perimeter: list[str] | None = Field(
+        None, description="Outside prefixes that may reach internet-exposed segments. null means not restricted"
+    )
     segments: list[SegmentView]
+
+
+class ServiceView(BaseModel):
+    name: str
+    scheme: str
+    port: int
+    host: str | None = None
+    url: str | None = None
+    username: str | None = None
+    password: str | None = None
 
 
 class ServerView(BaseModel):
@@ -254,12 +353,24 @@ class ServerView(BaseModel):
     private_ip: str | None = None
     public_ip: str | None = None
     interfaces: list[str]
+    services: list[ServiceView] = Field(default_factory=list)
 
 
 class HistoryEntry(BaseModel):
     state: str
     at: str
     message: str | None = None
+
+
+class ShareView(BaseModel):
+    """Someone the range is shared with."""
+
+    name: str
+    address: str = Field(description="Their address inside the WireGuard tunnel")
+    source: str = Field(description="Perimeter prefix they connect from")
+    added_source: bool = Field(description="The share added `source` to the perimeter. Unshare removes it again")
+    created_at: str
+    config: str | None = Field(None, description="Their WireGuard client configuration, holding their private key")
 
 
 class RangeDetail(RangeSummary):
@@ -270,9 +381,15 @@ class RangeDetail(RangeSummary):
     network: NetworkView | None = None
     servers: list[ServerView] = Field(default_factory=list)
     files: list[str] = Field(default_factory=list)
+    file_contents: dict[str, str] = Field(
+        default_factory=dict, description="Text of each config file in `files`, keyed by its name"
+    )
     documents_error: str | None = None
     wireguard_config: str | None = Field(
         None, description="WireGuard client configuration. Present once the range is waiting for the VPN"
+    )
+    shares: list[ShareView] = Field(
+        default_factory=list, description="People the range is shared with, each with their own WireGuard configuration"
     )
 
 
@@ -285,17 +402,32 @@ class UploadBody(BaseModel):
     generation: Literal["V1", "V2"] = Field("V1", description="Hyper-V generation of the VHD")
 
 
-class UploadResponse(BaseModel):
-    """The managed image created from a VHD, or why it was not."""
+class FileFingerprintBody(BaseModel):
+    """A file the browser picked: its name, size, and SHA-256 of its first and last MiB."""
 
-    success: bool
+    name: str = Field(description="File name, without folders")
+    size: int = Field(ge=1, description="Size in bytes")
+    head_sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the first MiB")
+    tail_sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the last MiB")
+
+
+class StagedUploadPath(BaseModel):
+    upload_id: str
+
+
+class ChunkQuery(BaseModel):
+    offset: int = Field(ge=0, description="Bytes already received. Use `received` from the last response")
+
+
+class StagedUploadResponse(BaseModel):
+    """A file being received in chunks into `~/.attack_range/uploads/`."""
+
+    upload_id: str
+    name: str
+    size: int
+    received: int
+    complete: bool
     path: str
-    region: str = ""
-    image_id: str = ""
-    resource_group: str = ""
-    image_name: str = ""
-    error: str | None = None
-    log: list[str] = Field(default_factory=list)
 
 
 class ImageView(BaseModel):
@@ -323,12 +455,60 @@ class DeleteImageQuery(BaseModel):
     image: str = Field(description="Image name or id, as shown by the image list")
 
 
-class DeleteImageResponse(BaseModel):
-    """The image that was deleted, or why it was not."""
+class UploadAccepted(BaseModel):
+    """An image upload that has started. Follow GET /images/logs/{log_id} until it is finished."""
 
-    success: bool
-    name: str = ""
-    resource_group: str = ""
-    image_id: str = ""
+    action: Literal["upload"] = "upload"
+    path: str
+    region: str
+    log_id: str
+
+
+class DeleteImageAccepted(BaseModel):
+    """An image delete that has started. Follow GET /images/logs/{log_id} until it is finished."""
+
+    action: Literal["delete"] = "delete"
+    name: str
+    log_id: str
+
+
+class LogView(BaseModel):
+    """One command log."""
+
+    id: str
+    action: str = Field(description="build, continue, update, destroy, upload, or delete")
+    subject: str = ""
+    started_at: str | None = None
+    finished: bool = Field(description="False while the command runs, or when its process was killed")
+    status: str | None = Field(None, description="How it ended: a range state, succeeded, failed, or interrupted")
     error: str | None = None
-    log: list[str] = Field(default_factory=list)
+    size: int
+
+
+class LogListResponse(BaseModel):
+    logs: list[LogView] = Field(description="Newest first")
+
+
+class LogChunkResponse(BaseModel):
+    """Log text from `offset`. Request again with the returned `offset` to follow the log."""
+
+    id: str
+    text: str
+    offset: int
+    size: int
+    finished: bool
+    status: str | None = None
+    error: str | None = None
+
+
+class RangeLogPath(BaseModel):
+    range_id: UUID
+    log_id: str
+
+
+class ImageLogPath(BaseModel):
+    log_id: str
+
+
+class LogQuery(BaseModel):
+    offset: int = Field(0, ge=0, description="Byte offset to read from. Use the offset of the previous response")

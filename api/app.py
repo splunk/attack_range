@@ -7,36 +7,48 @@ from pathlib import Path
 from flask_openapi3 import APIBlueprint, Info, OpenAPI, Tag
 
 from api.auth import authenticate
+from api.cors import apply_cors
 from api.models import (
     BuildAccepted,
     BuildBody,
+    ChunkQuery,
     DestroyAccepted,
+    DeleteImageAccepted,
     DeleteImageQuery,
-    DeleteImageResponse,
     DestroyQuery,
     ErrorResponse,
+    FileFingerprintBody,
     ImageListResponse,
+    ImageLogPath,
     InitBody,
     InitResponse,
     LoginBody,
     LoginResponse,
     ListRangesQuery,
     ListRangesResponse,
-    PlanBody,
+    LogChunkResponse,
+    LogListResponse,
+    LogQuery,
     ProvisionResponse,
     RangeDetail,
+    RangeLogPath,
     RangePath,
+    ShareBody,
+    StagedUploadPath,
+    StagedUploadResponse,
     TemplateBody,
     TemplateDetail,
     TemplateListResponse,
     TemplatePath,
     TemplateSummary,
     TerraformQuery,
+    UpdateAccepted,
     UpdateAddBody,
     UpdateChangeBody,
+    UnshareBody,
     UpdateRemoveBody,
+    UploadAccepted,
     UploadBody,
-    UploadResponse,
 )
 from api.service import (
     ApiError,
@@ -44,16 +56,25 @@ from api.service import (
     continue_range,
     delete_image,
     destroy,
+    discard_staged,
     get_range,
     initialize,
+    list_image_logs,
     list_images,
+    list_range_logs,
     login,
+    read_image_log,
+    read_range_log,
     list_ranges,
     create_template,
     get_template,
     list_templates,
-    plan,
+    share,
     source_directory,
+    staged_chunk,
+    staged_status,
+    start_staged,
+    unshare,
     update_add,
     update_change,
     update_remove,
@@ -94,6 +115,7 @@ def create_app() -> OpenAPI:
         },
     )
     app.before_request(authenticate)
+    app.after_request(apply_cors)
     app.register_error_handler(ApiError, _api_error)
     app.register_api(_routes())
     app.register_api(_user_routes())
@@ -140,10 +162,11 @@ def _routes() -> APIBlueprint:
     def store_template(body: TemplateBody):
         """Save a named range template.
 
-        The name must be new. Documents use the same fields as the YAML range config.
-        Pass the name as `template` when planning or building a range.
+        The name must be new. Documents use the same fields as the YAML range config. Send them parsed
+        as `documents`, or as file text in `document_files`.
+        Pass the name as `template` when building a range.
         """
-        return create_template(body.name, body.documents, body.files)
+        return create_template(body.name, body.documents, body.files, body.document_files)
 
     @api.get("/templates", summary="List templates", tags=[_TEMPLATES],
              responses={"200": TemplateListResponse})
@@ -161,15 +184,6 @@ def _routes() -> APIBlueprint:
         """
         return get_template(path.name)
 
-    @api.post("/plan", summary="Plan a range", tags=[_RANGES],
-              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ErrorResponse})
-    def plan_range(body: PlanBody):
-        """Preview the infrastructure for a template.
-
-        Pass either `template` or `location`. No range is registered and no cloud resources are created.
-        """
-        return plan(source_directory(body.location, body.template), body.provider, body.terraform, body.sets)
-
     @api.post("/ranges", summary="Build a range", tags=[_RANGES],
               responses={"202": BuildAccepted, "400": ProvisionResponse, "404": ErrorResponse})
     def build_range(body: BuildBody):
@@ -179,7 +193,7 @@ def _routes() -> APIBlueprint:
         Poll `GET /ranges/{range_id}` for `wait_for_vpn`, `built`, or `build_failed`.
         """
         location = source_directory(body.location, body.template)
-        return build(location, body.provider, body.local_state, body.terraform, body.sets)
+        return build(location, body.provider, body.local_state, body.sets, body.name)
 
     @api.post("/ranges/<range_id>/continue", summary="Continue a build",
               tags=[_RANGES],
@@ -210,27 +224,82 @@ def _routes() -> APIBlueprint:
         """
         return get_range(path.range_id)
 
+    @api.get("/ranges/<range_id>/logs", summary="List range logs", tags=[_RANGES],
+             responses={"200": LogListResponse, "404": ErrorResponse})
+    def list_logs_of_range(path: RangePath):
+        """List the logs of build, continue, update, and destroy for one range, newest first.
+
+        The files are in `~/.attack_range/ranges/{range_id}/logs/`. A range removed after destroy has no logs.
+        """
+        return list_range_logs(path.range_id)
+
+    @api.get("/ranges/<range_id>/logs/<log_id>", summary="Read a range log", tags=[_RANGES],
+             responses={"200": LogChunkResponse, "404": ErrorResponse})
+    def read_log_of_range(path: RangeLogPath, query: LogQuery):
+        """Return log text from `offset`.
+
+        To follow a running command, request again with the returned `offset` until `finished` is true.
+        """
+        return read_range_log(path.range_id, path.log_id, query.offset)
+
     @api.post("/ranges/<range_id>/add", summary="Add documents", tags=[_RANGES],
-              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
+              responses={"202": UpdateAccepted, "200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
     def add_documents(path: RangePath, body: UpdateAddBody):
-        """Add range documents, or replace documents that are already in the range, and apply the result."""
-        return update_add(path.range_id, Path(body.location), body.terraform, body.sets)
+        """Add range documents, or replace documents that are already in the range, and start applying them.
+
+        The response is `202` when the range is `building`.
+        Poll `GET /ranges/{range_id}` for `built` or `build_failed`.
+        A range whose documents did not change returns `200` immediately.
+        """
+        location = Path(body.location) if body.location is not None else None
+        return update_add(path.range_id, location, body.terraform, body.sets, body.documents)
 
     @api.post("/ranges/<range_id>/change", summary="Change documents",
               tags=[_RANGES],
-              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
+              responses={"202": UpdateAccepted, "200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
     def change_documents(path: RangePath, body: UpdateChangeBody):
-        """Apply edits to documents that already belong to the range.
+        """Start applying edits to documents that already belong to the range.
 
         Every document in the file or directory must already be part of the range.
+        `sets` replace fields on those documents. With `sets` and no `location`, they edit the
+        documents stored for the range, for example `ar.spec.perimeter={sources: [198.51.100.4/32]}`.
+        The response is `202` when the range is `building`.
+        Poll `GET /ranges/{range_id}` for `built` or `build_failed`.
         """
-        return update_change(path.range_id, Path(body.location), body.terraform)
+        location = Path(body.location) if body.location is not None else None
+        return update_change(path.range_id, location, body.terraform, body.sets, body.documents)
 
     @api.post("/ranges/<range_id>/remove", summary="Remove documents", tags=[_RANGES],
-              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
+              responses={"202": UpdateAccepted, "200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
     def remove_documents(path: RangePath, body: UpdateRemoveBody):
-        """Delete the named config files from the range and apply the result."""
+        """Delete the named config files from the range and start applying the result.
+
+        The response is `202` when the range is `building`.
+        Poll `GET /ranges/{range_id}` for `built` or `build_failed`.
+        """
         return update_remove(path.range_id, body.files, body.terraform)
+
+    @api.post("/ranges/<range_id>/share", summary="Share a range", tags=[_RANGES],
+              responses={"202": UpdateAccepted, "400": ProvisionResponse, "404": ProvisionResponse})
+    def share_range(path: RangePath, body: ShareBody):
+        """Give someone their own WireGuard configuration for a built AWS or Azure range.
+
+        When the perimeter does not admit `source` yet, it is added, the same as a perimeter change.
+        `0.0.0.0` opens the perimeter to every address.
+        The response is `202` while the range is `building`. Poll `GET /ranges/{range_id}` for `built`.
+        The configuration is then in that range's `shares`.
+        """
+        return share(path.range_id, body.name, body.source, body.terraform)
+
+    @api.post("/ranges/<range_id>/unshare", summary="Revoke a share", tags=[_RANGES],
+              responses={"202": UpdateAccepted, "400": ProvisionResponse, "404": ProvisionResponse})
+    def unshare_range(path: RangePath, body: UnshareBody):
+        """Remove someone's WireGuard peer and delete its keys on the gateway.
+
+        When the share added its source to the perimeter and no other share uses it, the source is removed
+        unless `keep_source` is true. The response is `202` while the range is `building`.
+        """
+        return unshare(path.range_id, body.name, body.keep_source, body.terraform)
 
     @api.post("/ranges/<range_id>/destroy", summary="Destroy a range", tags=[_RANGES],
               responses={"202": DestroyAccepted, "400": ProvisionResponse, "404": ProvisionResponse})
@@ -238,8 +307,10 @@ def _routes() -> APIBlueprint:
         """Start removing a range's infrastructure.
 
         The response is returned when the range is `destroying`.
-        Poll `GET /ranges/{range_id}` for `destroyed` or `destroy_failed`.
-        Set `force` to true to destroy a range that is still `building`.
+        Poll `GET /ranges/{range_id}` for `destroy_failed`.
+        A successful destroy deletes the range, and that GET then returns 404.
+        Set `force` to true to destroy a range that is still `building`, or to restart a destroy
+        of a range that is stuck in `destroying`.
         """
         return destroy(path.range_id, query.terraform, query.force)
 
@@ -250,16 +321,62 @@ def _routes() -> APIBlueprint:
         return list_images()
 
     @api.post("/images", summary="Upload an image", tags=[_IMAGES],
-              responses={"200": UploadResponse, "400": UploadResponse})
+              responses={"202": UploadAccepted, "400": ErrorResponse})
     def upload_azure_image(body: UploadBody):
-        """Upload a VHD and create an Azure managed image from it."""
+        """Start uploading a VHD and creating an Azure managed image from it.
+
+        Follow `GET /images/logs/{log_id}` until `finished` is true, then list the images.
+        """
         return upload_image(Path(body.vhd), body.region, body.os_type, body.generation)
 
+    @api.post("/images/uploads", summary="Start sending a file", tags=[_IMAGES],
+              responses={"200": StagedUploadResponse, "400": ErrorResponse, "507": ErrorResponse})
+    def start_staged_upload(body: FileFingerprintBody):
+        """Reserve space for a VHD sent from the browser. An unfinished upload of the same file resumes.
+
+        Send the bytes with `PUT /images/uploads/{upload_id}?offset=N` in chunks of at most 64 MiB.
+        When `complete` is true, send `path` to `POST /images`.
+        """
+        return start_staged(body.name, body.size, body.head_sha256, body.tail_sha256)
+
+    @api.get("/images/uploads/<upload_id>", summary="Get a file upload", tags=[_IMAGES],
+             responses={"200": StagedUploadResponse, "404": ErrorResponse})
+    def get_staged_upload(path: StagedUploadPath):
+        """Return how many bytes of the file have been received."""
+        return staged_status(path.upload_id)
+
+    @api.put("/images/uploads/<upload_id>", summary="Send part of a file", tags=[_IMAGES],
+             responses={"200": StagedUploadResponse, "400": ErrorResponse, "404": ErrorResponse, "409": ErrorResponse})
+    def put_staged_chunk(path: StagedUploadPath, query: ChunkQuery):
+        """Append the raw request body at `offset`, which must equal the bytes received so far."""
+        return staged_chunk(path.upload_id, query.offset)
+
+    @api.delete("/images/uploads/<upload_id>", summary="Discard a file upload", tags=[_IMAGES],
+                responses={"204": None, "404": ErrorResponse})
+    def delete_staged_upload(path: StagedUploadPath):
+        """Delete a received file and its folder."""
+        return discard_staged(path.upload_id)
+
     @api.delete("/images", summary="Delete an image", tags=[_IMAGES],
-                responses={"200": DeleteImageResponse, "400": DeleteImageResponse, "404": DeleteImageResponse})
+                responses={"202": DeleteImageAccepted, "400": ErrorResponse, "404": ErrorResponse})
     def delete_uploaded_image(query: DeleteImageQuery):
-        """Delete an uploaded image and the Azure resource group created for it."""
+        """Start deleting an uploaded image and the Azure resource group created for it.
+
+        Follow `GET /images/logs/{log_id}` until `finished` is true.
+        """
         return delete_image(query.image)
+
+    @api.get("/images/logs", summary="List image logs", tags=[_IMAGES],
+             responses={"200": LogListResponse})
+    def list_logs_of_images():
+        """List the logs of image uploads and deletes, newest first. The files are in `~/.attack_range/logs/images/`."""
+        return list_image_logs()
+
+    @api.get("/images/logs/<log_id>", summary="Read an image log", tags=[_IMAGES],
+             responses={"200": LogChunkResponse, "404": ErrorResponse})
+    def read_log_of_images(path: ImageLogPath, query: LogQuery):
+        """Return log text from `offset`. Request again with the returned `offset` until `finished` is true."""
+        return read_image_log(path.log_id, query.offset)
 
     return api
 

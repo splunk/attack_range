@@ -8,17 +8,17 @@ from attr import define
 from attr import field as attr_field
 
 from attack_range.application.range_documents import RangeDocuments
-from attack_range.application.range_store import RangeStore
+from attack_range.application.range_store import RangeNotFound, RangeStore
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
-RETENTION = timedelta(days=30)
+RETENTION = timedelta(0)
 
 
 @dataclass(frozen=True)
 class PruneRangesInputDto:
     older_than: timedelta = RETENTION
-    """Delete ranges that were destroyed longer ago than this."""
+    """Delete ranges destroyed longer ago than this. Zero deletes every destroyed range."""
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ def _now() -> datetime:
 
 @define
 class PruneRanges:
-    """Delete the records and documents of ranges that were destroyed long enough ago."""
+    """Delete destroyed ranges. The default removes every one, including its keys and WireGuard files."""
 
     _output_boundary: PruneRangesOutputBoundary
     _store: RangeStore
@@ -57,11 +57,15 @@ class PruneRanges:
         deleted: list[RangeRecord] = []
         failed: dict[UUID, str] = {}
         for record in self._store.list():
-            if record.state is not RangeState.DESTROYED or record.updated_at >= cutoff:
+            if record.state is not RangeState.DESTROYED:
+                continue
+            if input_dto.older_than > timedelta(0) and record.updated_at >= cutoff:
                 continue
             try:
                 self._documents.delete(record.id)
                 self._store.delete(record.id)
+            except RangeNotFound:
+                deleted.append(record)
             except Exception as error:  # noqa: BLE001 - housekeeping must not stop the command that runs it
                 failed[record.id] = str(error)
             else:

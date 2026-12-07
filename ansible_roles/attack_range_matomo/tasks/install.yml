@@ -1,0 +1,29 @@
+- name: Write the install file
+  become: true
+  no_log: true
+  ansible.builtin.template:
+    src: install.json.j2
+    dest: "{{ matomo_root }}/tmp-install.json"
+    owner: www-data
+    group: www-data
+    mode: "0600"
+
+# matomo:install wipes an existing installation, so it only runs once.
+- name: Install Matomo
+  become: true
+  become_user: www-data
+  ansible.builtin.command:
+    argv:
+      - php
+      - "{{ matomo_root }}/console"
+      - matomo:install
+      - "--install-file={{ matomo_root }}/tmp-install.json"
+      - --do-not-drop-db
+    chdir: "{{ matomo_root }}"
+    creates: "{{ matomo_root }}/config/config.ini.php"
+
+- name: Remove the install file
+  become: true
+  ansible.builtin.file:
+    path: "{{ matomo_root }}/tmp-install.json"
+    state: absent

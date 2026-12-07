@@ -1,0 +1,18 @@
+{{ {
+  "User": {"username": matomo_admin_user, "pass": matomo_admin_password, "email": matomo_admin_email},
+  "Site": {"name": matomo_site_name, "url": matomo_site_url},
+  "database": {
+    "username": matomo_db_user,
+    "password": matomo_db_password,
+    "host": "127.0.0.1",
+    "dname": matomo_db_name,
+    "tables_prefix": matomo_db_prefix,
+    "collation": "utf8mb4_general_ci"
+  },
+  "Config": {
+    "General": {
+      "enable_trusted_host_check": 0,
+      "always_load_commands_from_plugin": "ExtraTools"
+    }
+  }
+} | to_nice_json }}

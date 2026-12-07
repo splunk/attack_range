@@ -1,0 +1,17 @@
+apiVersion: v0.1
+kind: ManagedService
+metadata:
+  name: website
+spec:
+  type: static-site
+  # Files under content/website/ are deployed as the site.
+  source:
+    path: website
+  # {{ name }} in these files is replaced after Matomo is provisioned.
+  render:
+    files:
+      - index.html
+      - about.html
+    vars:
+      matomo_url: ${output.matomo.url}
+      matomo_site_id: ${output.matomo.site_id}

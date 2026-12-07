@@ -1,0 +1,15 @@
+# root logs in over the unix socket, so no root password is needed.
+- name: Create the Matomo database and user
+  become: true
+  no_log: true
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - -e
+      - >-
+        CREATE DATABASE IF NOT EXISTS `{{ matomo_db_name }}` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+        CREATE USER IF NOT EXISTS '{{ matomo_db_user }}'@'localhost' IDENTIFIED BY '{{ matomo_db_password }}';
+        ALTER USER '{{ matomo_db_user }}'@'localhost' IDENTIFIED BY '{{ matomo_db_password }}';
+        GRANT ALL PRIVILEGES ON `{{ matomo_db_name }}`.* TO '{{ matomo_db_user }}'@'localhost';
+        FLUSH PRIVILEGES;
+  changed_when: false

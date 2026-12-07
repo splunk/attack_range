@@ -51,7 +51,6 @@ def test_documentation_is_public(client: FlaskClient) -> None:
     paths = document["paths"]
     for path in (
         "/init",
-        "/plan",
         "/ranges",
         "/ranges/{range_id}",
         "/ranges/{range_id}/continue",
@@ -68,7 +67,7 @@ def test_documentation_is_public(client: FlaskClient) -> None:
     assert "post" in paths["/ranges"]
     assert "get" in paths["/ranges"]
     assert "delete" in paths["/images"]
-    assert paths["/plan"]["post"]["security"] == [{"apiKey": []}]
+    assert "/plan" not in paths
     assert "security" not in paths["/user/login"]["post"]
 
 
@@ -112,10 +111,11 @@ def test_list_get_and_images_read_the_stored_ranges(client: FlaskClient, home_ro
     body = listed.get_json()
     assert [item["id"] for item in body["ranges"]] == [str(built.id)]
     assert body["ranges"][0]["state"] == "built"
-    assert body["hidden"] == 1
+    assert body["hidden"] == 0
+    assert not (home_root / "ranges" / str(destroyed.id)).exists()
 
     everything = client.get("/ranges?all=true", headers=_key())
-    assert {item["id"] for item in everything.get_json()["ranges"]} == {str(built.id), str(destroyed.id)}
+    assert {item["id"] for item in everything.get_json()["ranges"]} == {str(built.id)}
 
     found = client.get(f"/ranges/{built.id}", headers=_key())
     assert found.status_code == 200
@@ -133,7 +133,7 @@ def test_list_get_and_images_read_the_stored_ranges(client: FlaskClient, home_ro
 
     deleted = client.delete("/images?image=missing", headers=_key())
     assert deleted.status_code == 404
-    assert deleted.get_json()["success"] is False
+    assert "No uploaded image named missing" in deleted.get_json()["error"]
 
 
 def test_building_cannot_be_destroyed_and_wait_for_vpn_can(
@@ -208,6 +208,99 @@ def test_force_destroys_a_building_range(
     assert _until(client, str(building.id), "destroyed")["state"] == "destroyed"
 
 
+def test_update_returns_while_terraform_runs(
+    client: FlaskClient, home_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = AttackRangeHome(home_root)
+    store = YamlRangeStore(home)
+    record = RangeRecord.new(
+        name="ar", provider="aws", location="eu-west-2", source=str(SPLUNK_MINIMAL), local_state=True
+    ).transition(RangeState.BUILDING).transition(RangeState.BUILT)
+    store.create(record)
+    FileRangeDocuments(home, FileCyberRangeRepository()).import_documents(record.id, SPLUNK_MINIMAL)
+    gate = threading.Event()
+
+    def run(self, args: list[str], directory: Path, stream: bool = True) -> subprocess.CompletedProcess[str]:
+        gate.wait(5)
+        stdout = "{}" if args and args[0] == "output" else ""
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    monkeypatch.setattr(TerraformProvisioner, "_run", run)
+
+    started = time.monotonic()
+    added = client.post(
+        f"/ranges/{record.id}/add",
+        json={"location": str(SPLUNK_MINIMAL), "sets": ["splunk-aws.spec.aws.instanceType=t3.large"]},
+        headers=_key(),
+    )
+    assert time.monotonic() - started < 2
+    assert added.status_code == 202
+    assert added.get_json()["action"] == "update"
+    assert added.get_json()["state"] == "building"
+    assert store.get(record.id).state is RangeState.BUILDING
+
+    busy = client.post(
+        f"/ranges/{record.id}/add",
+        json={"location": str(SPLUNK_MINIMAL), "sets": ["splunk-aws.spec.aws.instanceType=t3.medium"]},
+        headers=_key(),
+    )
+    assert busy.status_code == 400
+    assert "cannot be updated" in busy.get_json()["error"]
+
+    gate.set()
+    assert _until(client, str(record.id), "built")["state"] == "built"
+
+    gate.clear()
+    changed_file = tmp_path / "splunk.server-binding.aws.yaml"
+    changed_file.write_text(
+        (SPLUNK_MINIMAL / "splunk.server-binding.aws.yaml").read_text().replace("t3.xlarge", "t3.medium")
+    )
+    started = time.monotonic()
+    changed = client.post(
+        f"/ranges/{record.id}/change",
+        json={"location": str(changed_file)},
+        headers=_key(),
+    )
+    assert time.monotonic() - started < 2
+    assert changed.status_code == 202
+    assert store.get(record.id).state is RangeState.BUILDING
+    gate.set()
+    assert _until(client, str(record.id), "built")["state"] == "built"
+
+    gate.clear()
+    binding = yaml.safe_load((SPLUNK_MINIMAL / "splunk.server-binding.aws.yaml").read_text())
+    binding["spec"]["aws"]["instanceType"] = "t3.small"
+    sent = client.post(
+        f"/ranges/{record.id}/change",
+        json={"documents": {"splunk.server-binding.aws.json": json.dumps(binding)}},
+        headers=_key(),
+    )
+    assert sent.status_code == 202
+    gate.set()
+    assert _until(client, str(record.id), "built")["state"] == "built"
+    stored = client.get(f"/ranges/{record.id}", headers=_key()).get_json()["file_contents"]
+    assert any("t3.small" in text for text in stored.values())
+
+    for bad in ({"../escape.yaml": "x: 1"}, {"notes.txt": "hello"}, {}):
+        refused = client.post(f"/ranges/{record.id}/add", json={"documents": bad}, headers=_key())
+        assert refused.status_code == 400
+    neither = client.post(f"/ranges/{record.id}/add", json={}, headers=_key())
+    assert neither.status_code in (400, 422)
+
+    gate.clear()
+    started = time.monotonic()
+    removed = client.post(
+        f"/ranges/{record.id}/remove",
+        json={"files": ["splunk.server.yaml", "splunk-aws.server-binding.yaml"]},
+        headers=_key(),
+    )
+    assert time.monotonic() - started < 2
+    assert removed.status_code == 202
+    assert removed.get_json()["state"] == "building"
+    gate.set()
+    assert _until(client, str(record.id), "built")["state"] == "built"
+
+
 def test_update_destroy_and_upload_report_a_missing_target(client: FlaskClient) -> None:
     range_id = uuid4()
     for action in ("add", "change"):
@@ -237,7 +330,6 @@ def test_update_destroy_and_upload_report_a_missing_target(client: FlaskClient) 
         headers=_key(),
     )
     assert uploaded.status_code == 400
-    assert uploaded.get_json()["success"] is False
     assert "not a file" in uploaded.get_json()["error"]
 
 
@@ -274,7 +366,26 @@ def test_a_template_is_stored_once_and_builds_a_range(
     detail = fetched.get_json()
     assert any(document["kind"] == "Network" for document in detail["documents"])
     assert detail["files"] == {"note.txt": "hello"}
+    assert all(name.endswith(".yaml") for name in detail["document_files"])
+    assert any("kind: Network\n" in text for text in detail["document_files"].values())
     assert "$PASSWORD$" in json.dumps(detail["documents"])
+
+    from_files = {
+        "name": "splunk-files",
+        "document_files": {path.name: path.read_text() for path in SPLUNK_MINIMAL.glob("*.yaml")},
+        "files": {"setup.sh": "echo hi"},
+    }
+    assert client.post("/templates", json=from_files, headers=_key()).status_code == 200
+    from_files_detail = client.get("/templates/splunk-files", headers=_key()).get_json()
+    assert from_files_detail["files"] == {"setup.sh": "echo hi"}
+    assert len(from_files_detail["document_files"]) == len(list(SPLUNK_MINIMAL.glob("*.yaml")))
+
+    broken = client.post(
+        "/templates", json={"name": "broken", "document_files": {"bad.yaml": "kind: [unclosed"}}, headers=_key()
+    )
+    assert broken.status_code == 400
+    assert broken.get_json()["error"].startswith("bad.yaml: line 1")
+    assert client.post("/templates", json={"name": "empty"}, headers=_key()).status_code == 422
 
     missing = client.post("/ranges", json={"template": "missing", "local_state": True}, headers=_key())
     assert missing.status_code == 404
@@ -308,6 +419,10 @@ def test_a_template_is_stored_once_and_builds_a_range(
             break
         time.sleep(0.05)
     assert state == "built"
+    detail = current.get_json()
+    assert detail["files"]
+    assert set(detail["file_contents"]) == set(detail["files"])
+    assert "splunk" in detail["file_contents"]["splunk.server.yaml"]
 
 
 def test_a_build_waits_for_wireguard_and_continues(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,25 +481,39 @@ def _until(client: FlaskClient, range_id: str, state: str) -> dict:
     deadline = time.monotonic() + 5
     body: dict = {}
     while time.monotonic() < deadline:
-        body = client.get(f"/ranges/{range_id}", headers=_key()).get_json()
-        if body["state"] == state:
+        response = client.get(f"/ranges/{range_id}", headers=_key())
+        if state == "destroyed" and response.status_code == 404:
+            return {"state": "destroyed"}
+        body = response.get_json()
+        if body.get("state") == state:
             return body
         time.sleep(0.05)
     raise AssertionError(f"range stayed {body.get('state')}")
 
 
-def test_plan_reports_a_missing_template(client: FlaskClient) -> None:
-    response = client.post("/plan", json={"location": "/tmp/does-not-exist", "sets": ["not-an-override"]}, headers=_key())
+def test_build_rejects_a_bad_name(client: FlaskClient) -> None:
+    response = client.post(
+        "/ranges",
+        json={"location": "/tmp/does-not-exist", "name": "Bad Name"},
+        headers=_key(),
+    )
+
+    assert response.status_code == 400
+    assert "lowercase letter or digit" in response.get_json()["error"]
+
+
+def test_build_reports_a_missing_template(client: FlaskClient) -> None:
+    response = client.post("/ranges", json={"location": "/tmp/does-not-exist", "sets": ["not-an-override"]}, headers=_key())
 
     assert response.status_code == 400
     assert "NAME.PATH=VALUE" in response.get_json()["error"]
 
-    response = client.post("/plan", json={"location": "/tmp/does-not-exist"}, headers=_key())
+    response = client.post("/ranges", json={"location": "/tmp/does-not-exist"}, headers=_key())
 
     assert response.status_code == 400
     body = response.get_json()
     assert body["success"] is False
-    assert body["action"] == "plan"
+    assert body["action"] == "build"
     assert "neither a file nor a directory" in body["error"]
 
 
@@ -431,6 +560,34 @@ def test_no_stored_key_tells_the_operator_to_run_init(home_root: Path) -> None:
     assert response.status_code == 401
     assert "attack-range init" in response.get_json()["error"]
     assert str(home_root / "config.yaml") in response.get_json()["error"]
+
+
+def test_local_console_may_call_the_api(client: FlaskClient) -> None:
+    origin = "http://127.0.0.1:5173"
+    preflight = client.options(
+        "/ranges",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "X-API-Key",
+        },
+    )
+    assert preflight.status_code == 204
+    assert preflight.headers["Access-Control-Allow-Origin"] == origin
+    assert "X-API-Key" in preflight.headers["Access-Control-Allow-Headers"]
+
+    listed = client.get("/ranges", headers={**_key(), "Origin": origin})
+    assert listed.status_code == 200
+    assert listed.headers["Access-Control-Allow-Origin"] == origin
+
+    foreign = client.get("/ranges", headers={**_key(), "Origin": "https://example.com"})
+    assert "Access-Control-Allow-Origin" not in foreign.headers
+
+
+def test_configured_console_origin_is_allowed(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATTACK_RANGE_CORS_ORIGINS", "https://range.example")
+    response = client.get("/ranges", headers={**_key(), "Origin": "https://range.example"})
+    assert response.headers["Access-Control-Allow-Origin"] == "https://range.example"
 
 
 def _key() -> dict[str, str]:

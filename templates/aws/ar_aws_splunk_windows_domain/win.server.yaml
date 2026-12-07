@@ -38,6 +38,12 @@ spec:
       vars:
         ar_domain_join_password: $PASSWORD$
         ar_domain_join_domain_controller_ip: 10.0.2.12
+  services:
+    - name: Remote Desktop
+      scheme: rdp
+      username: Administrator
+      password: $PASSWORD$
+
   interfaces:
     - name: eth0
       segment: mgmt

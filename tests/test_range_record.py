@@ -51,6 +51,30 @@ def test_a_build_can_wait_for_the_vpn() -> None:
     assert forced.history[-1].message == "forced while building"
 
 
+def test_force_restarts_a_destroy() -> None:
+    destroying = new_record().transition(RangeState.BUILDING).transition(RangeState.BUILT).transition(
+        RangeState.DESTROYING
+    )
+    with pytest.raises(InvalidTransition):
+        destroying.transition(RangeState.DESTROYING)
+
+    again = destroying.transition(RangeState.DESTROYING, "forced while destroying", force=True)
+
+    assert again.state is RangeState.DESTROYING
+    assert again.history[-1].message == "forced while destroying"
+    assert [change.state for change in again.history][-2:] == [RangeState.DESTROYING, RangeState.DESTROYING]
+
+
+def test_force_does_not_skip_other_rules() -> None:
+    built = new_record().transition(RangeState.BUILDING).transition(RangeState.BUILT)
+    destroyed = built.transition(RangeState.DESTROYING).transition(RangeState.DESTROYED)
+
+    with pytest.raises(InvalidTransition):
+        destroyed.transition(RangeState.DESTROYING, force=True)
+    with pytest.raises(InvalidTransition):
+        built.transition(RangeState.WAIT_FOR_VPN, force=True)
+
+
 def test_transition_returns_a_new_record() -> None:
     record = new_record()
 

@@ -1,0 +1,16 @@
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - matomo_domain | length > 0
+      - matomo_site_url | length > 0
+      - matomo_admin_password | length > 0
+    fail_msg: matomo_domain, matomo_site_url, and matomo_admin_password are required
+
+- include_tasks: packages.yml
+- include_tasks: database.yml
+- include_tasks: matomo.yml
+- include_tasks: nginx.yml
+- include_tasks: install.yml
+- include_tasks: tls.yml
+  when: matomo_letsencrypt | bool
+- include_tasks: outputs.yml

@@ -3,16 +3,91 @@
 
 The Splunk Attack Range builds instrumented lab environments for detection development and testing. A range is described in a few provider-neutral YAML documents and realized on AWS, Azure, or VMware vSphere with Terraform.
 
-> **Status:** v6 is a rewrite. The CLI can `plan`, `build`, `list`, and `destroy` the infrastructure of ranges. Provisioning the servers (Ansible roles and Python steps), attack simulation, the web app (`app/`), the REST API (`api/`), and the Docker setup (`docker/`) are not ported to the new code yet.
+> **Status:** v6 is a rewrite. The CLI, the REST API (`api/`), the web console (`web/`), and the Docker setup (`docker/`) run on the new code. Attack simulation is not ported yet.
 
 ---
 
-## Getting started
+## Quick start with Docker (recommended)
+
+Docker runs the API and the web console together. The images contain Terraform, Ansible (with WinRM), the Azure CLI, and SSH, so you do not install them yourself.
+
+**Prerequisites**
+
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose v2
+- Cloud credentials on the host: `aws configure` (or `aws sso login`) for AWS, `az login` for Azure. The containers mount `~/.aws` and `~/.azure`.
+- The [WireGuard](https://www.wireguard.com/install/) app on the host, for AWS and Azure ranges
+
+**1. Build the images**
+
+```bash
+git clone <repo-url>
+cd attack_range/docker
+docker compose build
+```
+
+**2. Create your user name and password (first time only)**
+
+The web console logs in with a user name and password, and the API needs an API key. Neither exists on a fresh install, and the API cannot create them before someone is logged in. Run `init` once, interactively, through the `cli` service:
+
+```bash
+docker compose run --rm cli init
+```
+
+It asks for a user name and a password, stores both in `~/.attack_range/config.yaml` on the host, and prints an API key. The user name is a lowercase letter followed by lowercase letters, digits, or hyphens (at most 32 characters, not ending in a hyphen). The password is at least 8 characters and includes a letter, a number, and a special character. Servers in your ranges use the same user name and password (`$USER$` and `$PASSWORD$` in templates), so pick a password you are fine using on lab machines.
+
+Run the same command again later to replace the user name, password, and API key. `init` refuses while any range is in the `built` state. Destroy those ranges first.
+
+**3. Start the API and the web console**
+
+```bash
+docker compose up -d
+```
+
+| URL | What |
+|-----|------|
+| [http://localhost:8080](http://localhost:8080) | Web console. Log in with the user name and password from step 2. |
+| [http://localhost:8000/openapi/elements](http://localhost:8000/openapi/elements) | API docs. Send the API key in the `X-API-Key` header. |
+
+The API reads `config.yaml` on every request, so if you run `init` while the containers are up you don't need to restart them.
+
+**Everyday commands**
+
+```bash
+docker compose up -d                  # start the API and the web console
+docker compose logs -f api            # follow the API output
+docker compose down                   # stop both
+docker compose build                  # rebuild after pulling new code (templates are mounted, so template edits don't need it)
+
+# The CLI, with the same image and folders as the API
+docker compose run --rm cli list
+docker compose run --rm cli build templates/aws/ar_aws_splunk_minimal
+docker compose run --rm cli get <RANGE_ID>
+docker compose run --rm cli destroy <RANGE_ID>
+```
+
+**Folders shared with the host**
+
+| Host | Container | Purpose |
+|------|-----------|---------|
+| `~/.attack_range` | `/root/.attack_range` | Home folder: `config.yaml`, ranges, images, stored templates, logs |
+| `~/.aws`, `~/.azure` | `/root/.aws`, `/root/.azure` | Cloud credentials |
+| `templates/` | `/app/templates` (read-only) | Bundled templates |
+| `custom_images/` | `/app/custom_images` (read-only) | VHDs for `upload azure`. Use paths like `/app/custom_images/win.vhd`. |
+
+Because the home folder is shared, the host CLI (`uv run attack-range`) and Docker see the same ranges and the same user. If you have already run `attack-range init` on the host, skip step 2. Paths in API requests and CLI arguments are paths inside the container.
+
+Copy [`docker/.env.example`](docker/.env.example) to `docker/.env` to change the ports (`ATTACK_RANGE_WEB_PORT`, `ATTACK_RANGE_API_PORT`), the home folder (`ATTACK_RANGE_HOME`), or to set `AWS_PROFILE`, `AWS_REGION`, `ARM_SUBSCRIPTION_ID`, and the Terraform state settings.
+
+**WireGuard:** an AWS or Azure build stops in `wait_for_vpn` and shows a WireGuard client configuration in the web console. Import it into the WireGuard app on the host, turn the tunnel on, and press continue. The containers reach the lab through the host's tunnel.
+
+---
+
+## Getting started without Docker
 
 **Prerequisites**
 
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or newer, installed separately (`uv sync` does not install it). `plan`, `build`, and `destroy` run it from your `PATH`, or from the path given with `--terraform`. Version 1.10 is the first that can lock S3 state without DynamoDB. On macOS: `brew tap hashicorp/tap && brew install hashicorp/tap/terraform`
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or newer, installed separately (`uv sync` does not install it). `build` runs `terraform` from your `PATH`. `update` and `destroy` do the same, or use the path given with `--terraform`. Version 1.10 is the first that can lock S3 state without DynamoDB. On macOS: `brew tap hashicorp/tap && brew install hashicorp/tap/terraform`
 - Credentials for your provider in the usual places: `~/.aws` or `AWS_*` for AWS, `az login` or `ARM_*` for Azure (the subscription is the one from `az account show`, unless `ARM_SUBSCRIPTION_ID` is set), `VSPHERE_SERVER`, `VSPHERE_USER`, and `VSPHERE_PASSWORD` for VMware
 
 **Install**
@@ -26,11 +101,13 @@ uv sync
 **Run**
 
 ```bash
-uv run attack-range plan tmp/ar_template      # show what would be created; registers nothing
 uv run attack-range build tmp/ar_template     # register a new range, create it, and print its id
 uv run attack-range update add <RANGE_ID> PATH       # merge changed or new documents and apply them
 uv run attack-range update change <RANGE_ID> PATH    # apply a modified file or folder already in the range
+uv run attack-range update change <RANGE_ID> --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'  # change a field in place
 uv run attack-range update remove <RANGE_ID> FILES   # remove config files, as shown by get, and apply
+uv run attack-range share <RANGE_ID> alice --source 198.51.100.4  # give alice their own WireGuard config (--anywhere for 0.0.0.0/0)
+uv run attack-range unshare <RANGE_ID> alice   # revoke alice's config and close the perimeter it opened
 uv run attack-range list                      # show the ranges and their state
 uv run attack-range get <RANGE_ID>            # show one range, its network, and its servers
 uv run attack-range destroy <RANGE_ID>        # remove a range again (asks for confirmation)
@@ -40,7 +117,7 @@ uv run attack-range upload list                   # show images uploaded from th
 uv run attack-range upload delete IMAGE           # delete an uploaded image and its resource group
 ```
 
-`plan` and `build` take a template: a directory of range documents, or a single `.yaml` file that holds all documents separated by `---`. [`tmp/ar_template`](tmp/ar_template) is a Splunk server and a Windows server on AWS. Every `build` registers a new range under a fresh UUID, even from the same template, so one template can run several times. After `build`, the CLI prints the id and the private and public IP address of every server. `destroy` takes that id.
+`build` takes a template: a directory of range documents, or a single `.yaml` file that holds all documents separated by `---`. [`tmp/ar_template`](tmp/ar_template) is a Splunk server and a Windows server on AWS. Every `build` registers a new range under a fresh UUID, even from the same template, so one template can run several times. `--name` stores a name for that range. Without it, the range keeps the template network name. Cloud resources keep the network name either way. After `build`, the CLI prints the id and the private and public IP address of every server. `destroy` takes that id.
 
 `update` takes that id and a file or directory of documents. A document with the same kind and name as one already in the range changes that document's parameters. A document that is not in the range yet is added. Documents the path does not mention stay as they are. When nothing changed, `update` does not run Terraform.
 
@@ -50,12 +127,13 @@ uv run attack-range upload delete IMAGE           # delete an uploaded image and
 
 | Option | Command | Meaning |
 |--------|---------|---------|
-| `--provider aws\|azure\|vmware` | `plan`, `build` | Which bindings to use. Needed only when the template binds the network to more than one provider, like [`tmp`](tmp). |
-| `--set NAME.PATH=VALUE` | `plan`, `build`, `update add` | Replace a field. Repeat the option for several fields. `NAME` is the document name, or `*` for every document of this provider that has the field. `VALUE` is YAML. |
+| `--name NAME` | `build` | Name stored for this range. Optional. Without it, the template network name is used. |
+| `--provider aws\|azure\|vmware` | `build` | Which bindings to use. Needed only when the template binds the network to more than one provider, like [`tmp`](tmp). |
+| `--set NAME.PATH=VALUE` | `build`, `update add`, `update change` | Replace a field. Repeat the option for several fields. `NAME` is the document name, or `*` for every document of this provider that has the field. `VALUE` is YAML. |
 | `--local-state` | `build` | Keep the Terraform state in the range folder instead of S3 or Azure Blob Storage. `destroy` uses the same choice. |
-| `--terraform BIN` | `plan`, `build`, `update`, `destroy` | Terraform binary to run. Default: `terraform`. |
+| `--terraform BIN` | `update`, `destroy` | Terraform binary to run. Default: `terraform`. `build` always runs `terraform` from `PATH`. |
 | `-y`, `--yes` | `destroy` | Skip the confirmation. Required when not running in a terminal. |
-| `--force` | `destroy` | Destroy a range that is still `building`, and stop its terraform, ansible, and ssh processes. |
+| `--force` | `destroy` | Destroy a range that is still `building` or `destroying`, and stop its terraform, ansible, and ssh processes first. |
 | `--all` | `list` | Include destroyed ranges. |
 
 ---
@@ -64,55 +142,71 @@ uv run attack-range upload delete IMAGE           # delete an uploaded image and
 
 The first run creates `~/.attack_range` (set `ATTACK_RANGE_HOME` to use another folder) and asks for a user name and a password. Both are stored in `config.yaml` and reused after that. `attack-range init` asks again, replaces both, and creates an API key. It prints the key and stores it in `config.yaml` next to the user name and password. `$PASSWORD$` uses the new password the next time a range is loaded. The file is written so only the owner can read it. The user name is a lowercase letter followed by lowercase letters, digits, or hyphens, at most 32 characters, and it does not end with a hyphen. The password is at least 8 characters and includes a letter, a number, and a special character. A config that already has a user name asks for the password the next time attack-range runs. Outside a terminal, write `user_name` and `password` in that file before running a command. A template may use `$USER$` and `$PASSWORD$` in a document or a user-data file. Loading the range replaces them with these config values. The template files keep the tokens.
 
-Cloud resources are named `<resource>-<first group of the range id>-<user name>`, for example `win-e6fffcb8-ada`. A range keeps the user name it was built with, so editing `config.yaml` later does not rename resources that already exist. `plan` has no range id yet; it keeps a preview id in the plan folder so the names in a plan stay stable, and `build` uses the range's own id. A name that a provider cannot accept at full length keeps the id prefix and drops the user name, which is what happens to a Windows computer name.
+Cloud resources are named `<resource>-<first group of the range id>-<user name>`, for example `win-e6fffcb8-ada`. A range keeps the user name it was built with, so editing `config.yaml` later does not rename resources that already exist. A name that a provider cannot accept at full length keeps the id prefix and drops the user name, which is what happens to a Windows computer name.
 
 ```text
 ~/.attack_range/
 ├── config.yaml                 # user_name, password, and the API key created by `init`
 ├── images.yaml                 # managed images created by `upload`
 ├── templates/<name>/           # named range template stored by the API
-├── plans/
-│   └── <name>-<provider>/      # Terraform code of `plan`, with local state and a preview id
+├── logs/images/                # one live log per image upload or delete
 └── ranges/
     └── <range id>/
         ├── range.yaml          # name, user name, provider, location, template path, state, outputs, history
         ├── documents/          # copy of the template's .yaml files and the user-data files they use
         ├── keys/               # SSH key pair; the private key stays here
         ├── wireguard/          # WireGuard client.conf for an AWS or Azure range
-        └── terraform/          # generated Terraform code
+        │   └── peers/          # peers.yaml and one <name>.conf per person the range is shared with
+        ├── terraform/          # generated Terraform code
+        └── logs/               # one live log per build, continue, update, or destroy
 ```
+
+### Command logs
+
+`build`, `continue`, `update`, and `destroy` write their output live to `ranges/<range id>/logs/<UTC time>-<command>.log`, whether they run from the CLI or the API. Image `upload` and `delete` write to `logs/images/<UTC time>-<command>-<name>.log`. The CLI prints the log path when the command starts, so `tail -f` can follow it from another terminal. Each line starts with its UTC time. The first line names the command, and the last line says how it ended, for example `=== attack-range build finished: built ===`. A log without that closing line is still running, or its process was killed. Range logs are deleted together with the range folder after a successful destroy. The web console shows these logs on the range page and the images page and follows a running log as it grows.
 
 ## API
 
 `uv run attack-range-api` serves the same commands over HTTP. It listens on `127.0.0.1:8000`. `ATTACK_RANGE_API_HOST` and `ATTACK_RANGE_API_PORT` change that. The Elements UI is at [http://127.0.0.1:8000/openapi/elements](http://127.0.0.1:8000/openapi/elements), and the OpenAPI document is at [http://127.0.0.1:8000/openapi/openapi.json](http://127.0.0.1:8000/openapi/openapi.json).
 
-Every request except `POST /user/login`, the OpenAPI document, and the Elements UI sends the API key in the `X-API-Key` header. The key is the `api_key` created by `attack-range init`. `POST /user/login` takes the stored user name and password and returns that key. `POST /init` replaces the user name, password, and key, and the response body contains the new key. A path in a request is a file on the machine running the API. `POST /templates` stores a range config as JSON: the same documents as the YAML files, plus any bootstrap files. The name is unique. The templates shipped in `templates/<provider>/<name>` are already available as `provider/name`, for example `aws/ar_aws_splunk_minimal`. `plan` and `build` accept that name as `template` instead of a `location`. `POST /ranges` stores the range as `building` and returns `202` while Terraform runs. `POST /ranges/{range_id}/destroy` stores the range as `destroying` and returns `202` while Terraform removes it. `GET /ranges/{range_id}` is the current state. A range with a WireGuard gateway moves from `building` to `wait_for_vpn` and the response includes `wireguard_config`. Enable that configuration, then `POST /ranges/{range_id}/continue`. The state goes back to `building` and finishes as `built` or `build_failed`. Destroy and image delete do not ask again; the request is the confirmation.
+Every request except `POST /user/login`, the OpenAPI document, and the Elements UI sends the API key in the `X-API-Key` header. The key is the `api_key` created by `attack-range init`. `POST /user/login` takes the stored user name and password and returns that key. `POST /init` replaces the user name, password, and key, and the response body contains the new key. A path in a request is a file on the machine running the API. `POST /templates` stores a range config as JSON: the same documents as the YAML files, plus any bootstrap files. The name is unique. The templates shipped in `templates/<provider>/<name>` are already available as `provider/name`, for example `aws/ar_aws_splunk_minimal`. `build` accepts that name as `template` instead of a `location`. `POST /ranges` stores the range as `building` and returns `202` while Terraform runs. `POST /ranges/{range_id}/add`, `/change`, and `/remove` store the document change, mark the range `building`, and return `202` while Terraform applies it. A change that does not alter any document returns `200` immediately. `POST /ranges/{range_id}/destroy` stores the range as `destroying` and returns `202` while Terraform removes it. When that finishes, the range folder is deleted. `GET /ranges/{range_id}` is the current state until then, and returns 404 once the range is gone. A range with a WireGuard gateway moves from `building` to `wait_for_vpn` and the response includes `wireguard_config`. Enable that configuration, then `POST /ranges/{range_id}/continue`. The state goes back to `building` and finishes as `built` or `build_failed`. Destroy and image delete do not ask again; the request is the confirmation. `POST /images` and `DELETE /images` return `202` with a `log_id` and run in the background. Every `202` response, for ranges and images, includes the `log_id` of the command log. `GET .../logs/{log_id}?offset=N` returns the text from byte `N`, the next `offset`, and whether the log is `finished`. Request it again with the returned `offset` to follow a running command.
 
 | Method | Path | Command |
 |--------|------|---------|
 | `POST` | `/templates` | store a range template |
 | `GET` | `/templates` | list stored templates |
 | `GET` | `/templates/{name}` | show one stored template |
-| `POST` | `/plan` | `plan` |
 | `POST` | `/ranges` | `build` (returns while the range is `building`) |
 | `GET` | `/ranges` | `list` |
 | `GET` | `/ranges/{range_id}` | `get`, including `wireguard_config` while waiting for the VPN |
 | `POST` | `/ranges/{range_id}/continue` | continue after the WireGuard tunnel is enabled |
-| `POST` | `/ranges/{range_id}/add` | `update add` |
-| `POST` | `/ranges/{range_id}/change` | `update change` |
-| `POST` | `/ranges/{range_id}/remove` | `update remove` |
-| `POST` | `/ranges/{range_id}/destroy` | `destroy` (returns while the range is `destroying`). `force=true` also destroys a range that is still `building` |
+| `POST` | `/ranges/{range_id}/add` | `update add` (returns while the range is `building`) |
+| `POST` | `/ranges/{range_id}/change` | `update change` (returns while the range is `building`) |
+| `POST` | `/ranges/{range_id}/remove` | `update remove` (returns while the range is `building`) |
+| `POST` | `/ranges/{range_id}/share` | `share` (returns while the range is `building`). The configuration is then in `shares` of `GET /ranges/{range_id}` |
+| `POST` | `/ranges/{range_id}/unshare` | `unshare` (returns while the range is `building`) |
+| `POST` | `/ranges/{range_id}/destroy` | `destroy` (returns while the range is `destroying`). `force=true` also destroys a range that is still `building` or `destroying` |
 | `POST` | `/user/login` | return the API key for the stored user name and password |
 | `POST` | `/init` | `init` |
-| `POST` | `/images` | `upload azure` |
+| `GET` | `/ranges/{range_id}/logs` | list the range's command logs, newest first |
+| `GET` | `/ranges/{range_id}/logs/{log_id}` | read a range log from `offset` |
+| `POST` | `/images` | `upload azure` (returns `202` while the upload runs) |
 | `GET` | `/images` | `upload list` |
-| `DELETE` | `/images` | `upload delete` |
+| `DELETE` | `/images` | `upload delete` (returns `202` while the delete runs) |
+| `GET` | `/images/logs` | list image upload and delete logs, newest first |
+| `GET` | `/images/logs/{log_id}` | read an image log from `offset` |
 
 `build` copies the template into `documents/`, so later edits to the template don't change a running range. `destroy` reads the copy.
 
 An AWS build generates a 2048-bit RSA key pair in `keys/` and imports the public key as an EC2 key pair named `key-<range id prefix>-<user name>`. Every server in the range uses that pair, including Windows. `destroy` deletes the EC2 key pair with the rest of the range. The private key stays in `keys/`.
 
-An AWS or Azure build also creates a WireGuard gateway on the internet subnet. The guest is the Server and ServerBinding documents in `attack_range_infrastructure/config/wireguard/`. After Terraform finishes, Ansible provisions that gateway and prints the client configuration. Copy it into the WireGuard app and enable the tunnel, then press Enter. The build then provisions the other servers over the VPN. The client configuration is also written to `wireguard/client.conf`. `update add` and `update change` keep the existing WireGuard configuration. They check that the tunnel reaches the gateway and ask you to enable the existing tunnel when it does not. Ansible then runs only for servers whose document or binding was added or changed. `update change` takes a modified file or folder, and every document in it must already be in the range. `update remove` takes a comma-separated list of those config files and deletes them before applying. A server binding is removed only together with its server, and a server is removed only together with its binding. `get` prints the public endpoint and the path of the file.
+An AWS or Azure build also creates a WireGuard gateway on the internet subnet. The guest is the Server and ServerBinding documents in `attack_range_infrastructure/config/wireguard/`. After Terraform finishes, Ansible provisions that gateway and prints the client configuration. Copy it into the WireGuard app and enable the tunnel, then press Enter. The build then provisions the other servers over the VPN. The client configuration is also written to `wireguard/client.conf`. `update add` and `update change` keep the existing WireGuard configuration. They check that the tunnel reaches the gateway and ask you to enable the existing tunnel when it does not. Ansible then runs only for servers whose document or binding was added or changed. `update change` takes a modified file or folder, and every document in it must already be in the range. It also takes `--set`, with or without a path. Without a path, `--set` edits the documents stored for the range, so `update change <RANGE_ID> --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'` limits who can reach the lab without editing a file. The web console's range page does the same from its **Who can reach the lab** section. `update remove` takes a comma-separated list of those config files and deletes them before applying. A server binding is removed only together with its server, and a server is removed only together with its binding. `get` prints the public endpoint and the path of the file.
+
+### Sharing a range
+
+`share <RANGE_ID> NAME --source IP` lets someone else into a built AWS or Azure range. `IP` is the public address or prefix they connect from. `--anywhere`, or `--source 0.0.0.0`, means `0.0.0.0/0`. When the perimeter does not admit that address yet, it is added, the same way as a perimeter change with `update change --set`, and Terraform applies it. When it already does, for example because the perimeter is `0.0.0.0/0` or holds a prefix that contains the address, only the gateway changes. Ansible then adds a WireGuard peer for `NAME` on the gateway, with its own key pair and tunnel address, and writes the client configuration to `wireguard/peers/NAME.conf`. Send that file over a private channel, because it holds their private key. The gateway restarts WireGuard, so tunnels that are already connected drop for a moment. `get` lists every share, and the web console's range page has a **Shared access** card with the same actions.
+
+`unshare <RANGE_ID> NAME` removes the peer and deletes its keys on the gateway, so the configuration that was handed out stops working, even if the same name is shared again later. When the share added its source to the perimeter and no other share uses it, the source is removed again. `--keep-source` leaves the perimeter as it is. A share or unshare whose gateway step fails leaves the range `build_failed`. The next share or unshare that succeeds brings it back to `built`.
 
 Each range moves through these states, and `range.yaml` records every change with its time and error:
 
@@ -131,15 +225,14 @@ stateDiagram-v2
     built --> destroying: destroy
     build_failed --> building
     build_failed --> destroying: destroy
+    destroying --> destroying: destroy --force
     destroying --> destroyed
     destroying --> destroy_failed
     destroy_failed --> destroying: destroy
     destroyed --> [*]
 ```
 
-A failed or interrupted build ends in `build_failed` and can still be destroyed. A failed destroy can be run again. After a successful destroy, the record and documents stay, and only `terraform/` is deleted. `list` hides destroyed ranges unless you pass `--all`.
-
-Destroyed ranges are kept for 30 days. After that, the next command (any of `plan`, `build`, `destroy`, or `list`) deletes their record and documents, and says so on stderr. Ranges in any other state are never deleted. The same command marks a range `build_failed` when it has been `building` for longer than 90 minutes, measured from the time it entered `building`. A range in `wait_for_vpn` can be destroyed. A range that is still `building` cannot, unless `destroy` is run with `--force` (or the API is called with `force=true`). That stops the range's terraform, ansible, and ssh processes and then destroys the infrastructure.
+A failed or interrupted build ends in `build_failed` and can still be destroyed. A failed destroy can be run again. After a successful destroy, the range folder is deleted, including its record, documents, keys, and WireGuard client configuration. A destroyed range that is still on disk is deleted by the next command (`build`, `destroy`, or `list`), which says so on stderr. Ranges in any other state are never deleted. The same command marks a range `build_failed` when it has been `building` for longer than 90 minutes, measured from the time it entered `building`. A range in `wait_for_vpn` can be destroyed. A range that is still `building` cannot, unless `destroy` is run with `--force` (or the API is called with `force=true`). That stops the range's terraform, ansible, and ssh processes and then destroys the infrastructure. A range stuck in `destroying`, for example because the process running the destroy was killed or the API container restarted, is destroyed again with `destroy --force` in the same way.
 
 ---
 
@@ -151,7 +244,7 @@ A template holds four kinds of documents (API version `v0.1`), either in the `*.
 |------|-----------|
 | `Network` | Address space, zones (`internet`, `private`, `isolated`), segments, internet and NAT gateways, reachability, the perimeter, and filters (allow-lists of flows). Provider neutral. |
 | `NetworkBinding` | How one provider realizes the network, for example a VPC with subnets and security groups on AWS. |
-| `Server` | One guest: login, interfaces with their segment and address, optional bootstrap file, and provisioning steps. Provider neutral. |
+| `Server` | One guest: login, interfaces with their segment and address, optional bootstrap file, provisioning steps, and the services the web console links to. Provider neutral. |
 | `ServerBinding` | How one provider realizes the server, for example instance type, AMI, and root volume on AWS. |
 
 When `bootstrap.userData` is omitted, a server uses `attack_range_infrastructure/config/user_data/<server>.<provider>.*` when that file exists. A set name is read from `user-data/` in the template directory, except a name such as `win.ps1`, which uses `config/user_data/win.<provider>.ps1`. One directory can hold bindings for several providers next to each other. Each command uses the bindings of one provider.
@@ -225,7 +318,7 @@ The documents are validated before anything runs: every reference must exist, ad
 | Azure | Storage account `artfstate<hash>` in resource group `attack-range-tfstate`, container `tfstate`, locked with blob leases |
 | VMware | `terraform.tfstate` in `ranges/<range id>/terraform/` |
 
-The bucket or storage account is shared by all ranges in an account (or subscription) and region. It is created on first use and is never deleted, including by `destroy`. Each range gets its own key, `<prefix>/<range id>/terraform.tfstate`, so ranges built from the same template never share state. Existing local state is copied into the remote store on the next run. `plan` always uses local state in `plans/` and does not touch the remote store.
+The bucket or storage account is shared by all ranges in an account (or subscription) and region. It is created on first use and is never deleted, including by `destroy`. Each range gets its own key, `<prefix>/<range id>/terraform.tfstate`, so ranges built from the same template never share state. Existing local state is copied into the remote store on the next run.
 
 | Variable | Overrides |
 |----------|-----------|
@@ -244,7 +337,7 @@ The code follows a clean architecture. Use cases depend only on abstract ports, 
 |---------|----------|
 | [`attack_range/domain`](attack_range/domain) | Pydantic models of the four document kinds, `RangeRecord`, and the `RangeState` state machine |
 | [`attack_range/application`](attack_range/application) | `CyberRange` and its consistency checks, and the ports `CyberRangeRepository`, `RangeStore`, `RangeDocuments`, `Provisioner`, and `ProvisionLog` |
-| [`attack_range/use_cases`](attack_range/use_cases) | `Plan`, `Build`, `Destroy`, `ListRanges`, and `PruneRanges`, with their input and output DTOs and output boundaries |
+| [`attack_range/use_cases`](attack_range/use_cases) | `Build`, `Destroy`, `ListRanges`, and `PruneRanges`, with their input and output DTOs and output boundaries |
 | [`attack_range_infrastructure`](attack_range_infrastructure) | The home folder, `FileCyberRangeRepository` (reads templates), `YamlRangeStore` and `FileRangeDocuments` (keep ranges in the home folder), and `TerraformProvisioner` with one renderer per provider and the state backends |
 | [`cli`](cli) | Argument parsing, the dependency-injection container, and the console presenters |
 | [`tests`](tests) | Unit tests, plus `terraform validate` of the generated code |

@@ -12,7 +12,8 @@ import yaml
 
 from attack_range.application.cyber_range import CyberRange, CyberRangeError, Document, assemble_cyber_range
 from attack_range.application.repository import CyberRangeRepository
-from attack_range.domain.entities import NetworkBinding, Server, parse_document
+from attack_range.domain.entities import ManagedService, NetworkBinding, Server, parse_document
+from attack_range.domain.entities.managed_service import CONTENT_DIR
 from attack_range.domain.entities.server import Bootstrap
 from attack_range.domain.entities.common import Provider
 
@@ -39,6 +40,27 @@ def user_data_dir(location: Path) -> Path:
     """Where the bootstrap files of a template live."""
     location = Path(location)
     return (location.parent if location.is_file() else location) / USER_DATA_DIR
+
+
+def content_dir(location: Path) -> Path:
+    """Where the files of the managed services of a template live."""
+    location = Path(location)
+    return (location.parent if location.is_file() else location) / CONTENT_DIR
+
+
+def content_sources(documents: list[Document]) -> list[str]:
+    """`source.path` of every managed service, relative to the content folder."""
+    return sorted({
+        document.spec.source.path for document in documents if isinstance(document, ManagedService)
+    })
+
+
+def check_content(location: Path, documents: list[Document]) -> None:
+    """Raise when a managed service names a content folder the template does not have."""
+    root = content_dir(location)
+    for path in content_sources(documents):
+        if not (root / path).is_dir():
+            raise CyberRangeError(f"managed service content folder {CONTENT_DIR}/{path} is missing")
 
 
 def builtin_user_data(name: str, provider: Provider) -> Optional[str]:
@@ -113,6 +135,7 @@ class FileCyberRangeRepository(CyberRangeRepository):
 
     def load(self, location: Path, provider: Optional[Provider] = None) -> CyberRange:
         documents, files = self.read(location)
+        check_content(location, documents)
         documents, files = _with_builtin_user_data(documents, files, provider or _single_provider(documents))
         try:
             documents, files = self._resolve(documents, files)

@@ -1,6 +1,7 @@
 """RangeStore that keeps each record in `ranges/<id>/range.yaml` of the home folder."""
 
 import os
+import shutil
 import tempfile
 from uuid import UUID
 
@@ -53,15 +54,11 @@ class YamlRangeStore(RangeStore):
         return records
 
     def delete(self, range_id: UUID) -> None:
-        """Remove the record, and the range folder once nothing else is left in it."""
-        path = self._home.record_file(range_id)
-        if not path.is_file():
+        """Remove the range folder, including keys, documents, and WireGuard files."""
+        directory = self._home.range_dir(range_id)
+        if not self._home.record_file(range_id).is_file():
             raise RangeNotFound(f"no cyber range with id {range_id}")
-        path.unlink()
-        try:
-            path.parent.rmdir()
-        except OSError:
-            pass
+        shutil.rmtree(directory)
 
     def _write(self, record: RangeRecord) -> None:
         """Write to a temporary file and rename it, so a reader never sees half a record."""

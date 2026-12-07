@@ -10,7 +10,7 @@ from attack_range.application.provisioner import Provisioner, ProvisionerError
 from attack_range.application.range_commands import NullRangeCommands, RangeCommands
 from attack_range.application.range_documents import RangeDocuments
 from attack_range.application.range_store import RangeNotFound, RangeStore
-from attack_range.domain.entities.range_record import InvalidTransition, RangeRecord
+from attack_range.domain.entities.range_record import FORCEABLE_DESTROY, InvalidTransition, RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
 from .provision import ProvisionOutputBoundary, ProvisionOutputDto, interruption_message, record_failure
@@ -24,7 +24,7 @@ class DestroyInputDto:
 
 @define
 class Destroy:
-    """Remove the infrastructure of a registered range. Its record is kept as `destroyed`."""
+    """Remove the infrastructure of a registered range, then delete the range folder."""
 
     _output_boundary: ProvisionOutputBoundary
     _documents: RangeDocuments
@@ -48,11 +48,11 @@ class Destroy:
             ))
             return None
 
-        forced = input_dto.force and record.state is RangeState.BUILDING
+        forced = input_dto.force and record.state in FORCEABLE_DESTROY
         try:
             record = record.transition(
                 RangeState.DESTROYING,
-                message="forced while building" if forced else None,
+                message=f"forced while {record.state}" if forced else None,
                 force=input_dto.force,
             )
         except InvalidTransition as error:
@@ -84,6 +84,14 @@ class Destroy:
         record = record.transition(RangeState.DESTROYED, outputs={})
         self._store.update(record)
         self._provisioner.clean(cyber_range)
+        try:
+            self._documents.delete(record.id)
+            self._store.delete(record.id)
+        except RangeNotFound:
+            pass
+        except OSError:
+            self._present(record, result.output)
+            return
         self._present(record, result.output)
 
     def _present(self, record: RangeRecord, output: str = "", error: str | None = None) -> None:

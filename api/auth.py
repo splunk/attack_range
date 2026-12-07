@@ -10,11 +10,14 @@ from attack_range_infrastructure.storage.user_config import stored_api_key
 API_KEY_HEADER = "X-API-Key"
 
 
-def authenticate() -> tuple[dict[str, str], int] | None:
+def authenticate() -> tuple[dict[str, str], int] | tuple[str, int] | None:
     """Reject a request whose `X-API-Key` is not the key in `config.yaml`.
 
-    The OpenAPI document and Elements UI stay open.
+    The OpenAPI document and Elements UI stay open. Browser preflight is answered
+    here so the web console can send the API key header.
     """
+    if request.method == "OPTIONS":
+        return "", 204
     if request.path == "/openapi" or request.path.startswith("/openapi/"):
         return None
     if request.path == "/user/login":

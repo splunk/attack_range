@@ -1,4 +1,4 @@
-"""Output and the shared failure handling of the plan, build, and destroy use cases."""
+"""Output and the shared failure handling of the build, update, and destroy use cases."""
 
 import abc
 from dataclasses import dataclass, field
@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 from uuid import UUID
 
+from attack_range.application.guest_provisioner import SharedPeer
 from attack_range.application.range_store import RangeStore
 from attack_range.domain.entities.common import Provider
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
-Action = Literal["plan", "build", "destroy", "update"]
+Action = Literal["build", "destroy", "update", "share", "unshare"]
 ConfigAction = Literal["added", "modified", "removed"]
 
 
@@ -38,6 +39,8 @@ class ProvisionOutputDto:
     outputs: dict[str, Any] = field(default_factory=dict)
     error: Optional[str] = None
     changes: tuple[ConfigChange, ...] = ()
+    peer: Optional[SharedPeer] = None
+    """The person a share added or an unshare removed."""
 
 
 class ProvisionOutputBoundary(abc.ABC):

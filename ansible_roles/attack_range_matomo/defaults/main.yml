@@ -1,0 +1,29 @@
+# Public host name of Matomo. Let's Encrypt issues the certificate for it, so it must resolve
+# to this server, e.g. "${server.matomo.publicIp}.sslip.io" in the Server document.
+matomo_domain: ""
+
+# The website to track. It becomes Matomo's first site (id 1).
+matomo_site_name: Website
+matomo_site_url: ""
+
+matomo_admin_user: admin
+matomo_admin_password: ""
+matomo_admin_email: admin@example.com
+
+# "latest", or a release such as "5.4.0". ExtraTools (used for the headless install) needs Matomo 5.
+matomo_version: latest
+matomo_extratools_repository: https://github.com/Digitalist-Open-Cloud/Matomo-Plugin-ExtraTools.git
+matomo_extratools_version: 5.x-dev
+
+matomo_root: /var/www/matomo
+matomo_php_version: "8.3"
+
+matomo_db_name: matomo
+matomo_db_user: matomo
+matomo_db_password: "{{ matomo_admin_password }}"
+matomo_db_prefix: matomo_
+
+# Request a certificate with certbot. Turn off to serve plain http only.
+matomo_letsencrypt: true
+# Empty registers without an email address.
+matomo_letsencrypt_email: ""

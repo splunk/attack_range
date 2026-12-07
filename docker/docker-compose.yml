@@ -1,78 +1,87 @@
-services:
-  attack_range:
-    profiles:
-      - cli
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    image: attack_range:all
-    volumes:
-      - ../config:/attack_range/config
-      # Mount templates directory - changes to templates on host will be available in container
-      - ../templates:/attack_range/templates
-      - ../ssh_keys:/attack_range/ssh_keys
-      # Mount apps directory - playbooks may need to install files from apps folder
-      - ../apps:/attack_range/apps
-      # Local role dev: mount a host role checkout, then set ATTACK_RANGE_LOCAL_ROLES (see docker/.env.example)
-      # - ~/projects/ludus_ar_splunk:/local_roles/ludus_ar_splunk:ro
-      # Mount all cloud provider credentials
-      - ${HOME}/.aws:/root/.aws
-      - ${HOME}/.azure:/root/.azure
-      - ${HOME}/.config/gcloud:/root/.config/gcloud
-    environment:
-      - ATTACK_RANGE_LOCAL_ROLES=${ATTACK_RANGE_LOCAL_ROLES:-}
-    entrypoint: ["python3.12", "attack_range.py"]
-    networks:
-      - attack-range-network
+# Attack Range API + web console.
+#
+#   cd docker && docker compose up --build -d
+#   open http://localhost:8080          (web console; /api is proxied to the API)
+#   http://localhost:8000/openapi/elements  (API docs)
+#
+# The attack range home folder (config.yaml, ranges, images, templates) is shared with the host,
+# so ranges built from the host CLI and from the container show up in both.
+# Run `uv run attack-range init` on the host first to create the user and API key,
+# or: docker compose run --rm cli init
 
+x-attack-range-volumes: &attack-range-volumes
+  # Attack range home folder (ATTACK_RANGE_HOME inside the container)
+  - ${ATTACK_RANGE_HOME:-${HOME}/.attack_range}:/root/.attack_range
+  # Bundled templates (templates/<provider>/<name>); host edits are picked up without a rebuild
+  - ../templates:/app/templates:ro
+  # Local VHDs for `upload azure` (paths in requests are paths inside the container: /app/custom_images/...)
+  - ../custom_images:/app/custom_images:ro
+  # AWS credentials and config; writable so SSO token refreshes can be cached
+  - ${HOME}/.aws:/root/.aws
+  # Azure CLI writes session and token cache files, so it must be writable
+  - ${HOME}/.azure:/root/.azure
+
+x-attack-range-environment: &attack-range-environment
+  ATTACK_RANGE_HOME: /root/.attack_range
+  # Optional overrides: passed through only when set in the shell or docker/.env
+  AWS_PROFILE:
+  AWS_REGION:
+  AWS_DEFAULT_REGION:
+  ARM_SUBSCRIPTION_ID:
+  ATTACK_RANGE_STATE_PREFIX:
+  ATTACK_RANGE_STATE_BUCKET:
+  ATTACK_RANGE_STATE_RESOURCE_GROUP:
+  ATTACK_RANGE_STATE_STORAGE_ACCOUNT:
+
+services:
   api:
     build:
       context: ..
-      dockerfile: api/Dockerfile
+      dockerfile: docker/Dockerfile.api
+    image: attack_range:api
     container_name: attack-range-api
     ports:
-      - "4000:4000"
-    volumes:
-      - ../config:/app/config
-      - ../ssh_keys:/app/ssh_keys
-      # Mount templates directory - changes to templates on host will be available in container (read-only)
-      - ../templates:/app/templates:ro
-      # Mount apps directory - playbooks may need to install files from apps folder
-      - ../apps:/app/apps
-      # Local role dev: mount a host role checkout, then set ATTACK_RANGE_LOCAL_ROLES (see docker/.env.example)
-      # - ~/projects/ludus_ar_splunk:/local_roles/ludus_ar_splunk:ro
-      # Mount all cloud provider credentials
-      - ${HOME}/.aws:/root/.aws:ro
-      # Azure CLI needs write access for session files, so mount as writable
-      - ${HOME}/.azure:/root/.azure
-      # GCP CLI needs write access for cache files, so mount as writable
-      - ${HOME}/.config/gcloud:/root/.config/gcloud
+      - "${ATTACK_RANGE_API_PORT:-8000}:8000"
+    volumes: *attack-range-volumes
     environment:
-      - FLASK_ENV=production
-      - FLASK_DEBUG=0
-      - OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
-      - ATTACK_RANGE_LOCAL_ROLES=${ATTACK_RANGE_LOCAL_ROLES:-}
+      <<: *attack-range-environment
+      ATTACK_RANGE_API_HOST: 0.0.0.0
+      ATTACK_RANGE_API_PORT: "8000"
+      # Allow a browser on another origin to call the API directly (comma-separated)
+      ATTACK_RANGE_CORS_ORIGINS: ${ATTACK_RANGE_CORS_ORIGINS:-}
     restart: unless-stopped
     networks:
       - attack-range-network
 
-  app:
+  web:
     build:
-      context: ..
-      dockerfile: app/Dockerfile
-    container_name: attack-range-app
+      context: ../web
+      dockerfile: ../docker/Dockerfile.web
+    image: attack_range:web
+    container_name: attack-range-web
     ports:
-      - "4321:4321"
-    environment:
-      # Mark that we're running in Docker
-      - DOCKER=true
-      # Use Docker service name for server-side SSR requests
-      - API_URL=http://api:4000
-      # Use localhost for client-side requests (browser)
-      - PUBLIC_API_URL=http://localhost:4000
+      - "${ATTACK_RANGE_WEB_PORT:-8080}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - api
     restart: unless-stopped
+    networks:
+      - attack-range-network
+
+  # One-off CLI with the same image and folders: docker compose run --rm cli list
+  cli:
+    profiles:
+      - cli
+    image: attack_range:api
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    volumes: *attack-range-volumes
+    environment: *attack-range-environment
+    entrypoint: ["attack-range"]
+    stdin_open: true
+    tty: true
     networks:
       - attack-range-network
 

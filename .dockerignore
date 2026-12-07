@@ -37,3 +37,7 @@ docs/_build
 # Docker and compose (avoid recursive copy)
 docker
 **/docker-compose*.yml
+
+# v6: the web console is built from web/ by docker/Dockerfile.web
+web
+custom_images

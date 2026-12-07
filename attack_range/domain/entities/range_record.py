@@ -27,6 +27,10 @@ class StateChange(BaseModel):
     message: Optional[str] = None
 
 
+# States that `destroy --force` may destroy even though a normal destroy refuses them.
+FORCEABLE_DESTROY = frozenset({RangeState.BUILDING, RangeState.DESTROYING})
+
+
 class RangeRecord(BaseModel):
     """A cyber range built from a template. Change it only through `transition`."""
 
@@ -86,9 +90,10 @@ class RangeRecord(BaseModel):
     ) -> "RangeRecord":
         """Return a copy in state `to`. `message` becomes the error of a failed state.
 
-        `force` allows `building` to become `destroying`. Other transitions stay unchanged.
+        `force` allows `building` to become `destroying`, and `destroying` to start over as
+        `destroying` (a destroy that hangs or whose process is gone). Other transitions stay unchanged.
         """
-        forced = force and self.state is RangeState.BUILDING and to is RangeState.DESTROYING
+        forced = force and to is RangeState.DESTROYING and self.state in FORCEABLE_DESTROY
         if not forced and not self.can_transition(to):
             raise InvalidTransition(f"range {self.id} is {self.state} and cannot become {to}")
         now = _now()

@@ -35,6 +35,12 @@ spec:
         - microsoft.ad
       vars:
         ar_domain_controller_password: $PASSWORD$
+  services:
+    - name: Remote Desktop
+      scheme: rdp
+      username: Administrator
+      password: $PASSWORD$
+
   interfaces:
     - name: eth0
       segment: mgmt

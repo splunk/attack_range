@@ -6,9 +6,11 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
-from attr import define
+from attr import define, field as attr_field
 
 from attack_range.application.cyber_range import CyberRange, CyberRangeError
+from attack_range.application.guest_provisioner import GuestProvisioner, NullGuestProvisioner, SharedPeer
+from attack_range.application.provisioner import ProvisionerError
 from attack_range.application.range_documents import RangeDocuments
 from attack_range.application.range_store import RangeNotFound, RangeStore
 from attack_range.domain.entities.range_record import RangeRecord
@@ -30,6 +32,8 @@ class GetRangeOutputDto:
     """Set when the record exists but its documents cannot be read."""
     files: tuple[Path, ...] = field(default_factory=tuple)
     """YAML documents and user-data files stored for the range."""
+    shares: tuple[SharedPeer, ...] = field(default_factory=tuple)
+    """People the range is shared with, each with their own WireGuard peer."""
 
 
 class GetRangeOutputBoundary(abc.ABC):
@@ -49,6 +53,7 @@ class GetRange:
     _output_boundary: GetRangeOutputBoundary
     _documents: RangeDocuments
     _store: RangeStore
+    _guests: GuestProvisioner = attr_field(factory=NullGuestProvisioner)
 
     def execute(self, input_dto: GetRangeInputDto) -> None:
         try:
@@ -60,14 +65,20 @@ class GetRange:
             return
         files = self._files(record.id)
         try:
+            shares = tuple(self._guests.peers(record.id))
+        except ProvisionerError:
+            shares = ()
+        try:
             cyber_range = self._documents.load(record.id, record.provider)
         except (CyberRangeError, OSError, ValueError) as error:
             self._output_boundary.present(GetRangeOutputDto(
                 success=True, range_id=record.id, record=record, documents_error=str(error), files=files,
+                shares=shares,
             ))
             return
         self._output_boundary.present(GetRangeOutputDto(
             success=True, range_id=record.id, record=record, cyber_range=cyber_range, files=files,
+            shares=shares,
         ))
 
     def _files(self, range_id: UUID) -> tuple[Path, ...]:

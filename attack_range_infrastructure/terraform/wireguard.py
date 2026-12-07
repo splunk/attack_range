@@ -4,9 +4,9 @@ Ansible provisions the guest from the role named on the server document. Deploy 
 the gateway, then get_config fetches the client file, the same two passes Attack Range 2 uses.
 """
 
-from ipaddress import IPv4Network
+from ipaddress import IPv4Interface, IPv4Network
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import yaml
 
@@ -85,18 +85,50 @@ def listen_port(server: Server) -> int:
     return port
 
 
-def role_variables(server: Server, address_space: IPv4Network, endpoint: str, provider: Provider) -> dict[str, Any]:
-    """Vars from the server document, plus the addresses and NIC that depend on this range."""
+def gateway_and_operator(address_space: IPv4Network) -> tuple[IPv4Interface, IPv4Interface]:
+    """The gateway takes the first overlay address and the range operator the second."""
     overlay = overlay_network(address_space)
     hosts = overlay.hosts()
     gateway = next(hosts)
-    client = next(hosts)
+    operator = next(hosts)
+    return IPv4Interface(f"{gateway}/{overlay.prefixlen}"), IPv4Interface(f"{operator}/32")
+
+
+def next_peer_address(address_space: IPv4Network, taken: Sequence[str]) -> str:
+    """The first overlay address after the gateway and the operator that no peer holds yet."""
+    overlay = overlay_network(address_space)
+    gateway, operator = gateway_and_operator(address_space)
+    used = {gateway.ip, operator.ip} | {IPv4Interface(address).ip for address in taken}
+    for host in overlay.hosts():
+        if host not in used:
+            return f"{host}/32"
+    raise WireGuardError(f"the wireguard overlay {overlay} has no free address for another peer")
+
+
+def role_variables(
+    server: Server,
+    address_space: IPv4Network,
+    endpoint: str,
+    provider: Provider,
+    peers: Sequence[tuple[str, str]] = (),
+    revoked: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Vars from the server document, plus the addresses and NIC that depend on this range.
+
+    `peers` are the people the range is shared with, as (name, address). `revoked` names
+    peers whose keys and client files the role deletes from the gateway.
+    """
+    gateway, operator = gateway_and_operator(address_space)
     values = dict(ansible_step(server).vars)
     values["vpn_listen_port"] = listen_port(server)
-    values["vpn_address"] = f"{gateway}/{overlay.prefixlen}"
+    values["vpn_address"] = str(gateway)
     values["vpn_allowed_ips"] = str(address_space)
     values["vpn_endpoint"] = endpoint
-    values["vpn_clients"] = [{"name": CLIENT_NAME, "address": f"{client}/32"}]
+    values["vpn_clients"] = [
+        {"name": CLIENT_NAME, "address": str(operator)},
+        *({"name": name, "address": address} for name, address in peers),
+    ]
+    values["vpn_revoked_clients"] = list(revoked)
     values["vpn_clients_dir"] = "/etc/wireguard"
     values.setdefault("vpn_physical_interface", PHYSICAL_INTERFACE.get(provider, "ens5"))
     return values
@@ -112,6 +144,8 @@ def prepare_ansible(
     address_space: IPv4Network,
     endpoint: str,
     provider: Provider,
+    peers: Sequence[tuple[str, str]] = (),
+    revoked: Sequence[str] = (),
 ) -> None:
     """Write the inventory and playbook that run the gateway role against one host."""
     step = ansible_step(server)
@@ -129,7 +163,7 @@ def prepare_ansible(
             "ansible_ssh_common_args": "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15",
         }}},
     }, sort_keys=False))
-    values = role_variables(server, address_space, endpoint, provider)
+    values = role_variables(server, address_space, endpoint, provider, peers, revoked)
     values["client_config_local_dir"] = str(directory / "client_configs")
     (directory / "vars.yml").write_text(yaml.safe_dump(values, sort_keys=False))
     (directory / "provision.yml").write_text(yaml.safe_dump([{

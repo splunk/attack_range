@@ -1,8 +1,8 @@
-"""Named range templates stored as YAML so plan and build can load them."""
+"""Named range templates stored as YAML so build can load them."""
 
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -24,6 +24,8 @@ _KIND = {
     "NetworkBinding": "network-binding",
     "Server": "server",
     "ServerBinding": "server-binding",
+    "ManagedService": "managed-service",
+    "ManagedServiceBinding": "managed-service-binding",
 }
 
 
@@ -48,6 +50,8 @@ class StoredTemplate:
     network: str
     documents: tuple[dict, ...]
     files: dict[str, str]
+    document_files: dict[str, str] = field(default_factory=dict)
+    """The config files as written in the template folder, keyed by file name."""
 
 
 class FileTemplateCatalog:
@@ -105,7 +109,7 @@ class FileTemplateCatalog:
         return self._read(_public_name(directory), directory)
 
     def directory(self, name: str) -> Path:
-        """The folder plan and build load for `name`."""
+        """The folder build loads for `name`."""
         if "/" in name:
             found = _find_bundled(name)
             if found is None:
@@ -132,7 +136,9 @@ class FileTemplateCatalog:
             document.model_dump(mode="json", by_alias=True, exclude_none=True)
             for document in repository.documents(directory)
         )
-        return StoredTemplate(name, cyber_range.provider, cyber_range.name, documents, _files(directory))
+        return StoredTemplate(
+            name, cyber_range.provider, cyber_range.name, documents, _files(directory), _document_files(directory)
+        )
 
     def _stored(self, name: str, provider: str, network: str, directory: Path) -> StoredTemplate:
         repository = FileCyberRangeRepository()
@@ -140,7 +146,7 @@ class FileTemplateCatalog:
             document.model_dump(mode="json", by_alias=True, exclude_none=True)
             for document in repository.documents(directory)
         )
-        return StoredTemplate(name, provider, network, documents, _files(directory))
+        return StoredTemplate(name, provider, network, documents, _files(directory), _document_files(directory))
 
 
 def _bundled_root() -> Path:
@@ -236,6 +242,14 @@ def _write(directory: Path, documents: list[Document], files: dict[str, str]) ->
     user_data.mkdir()
     for name, text in files.items():
         (user_data / name).write_text(text)
+
+
+def _document_files(directory: Path) -> dict[str, str]:
+    return {
+        path.name: path.read_text()
+        for path in sorted(directory.iterdir())
+        if path.is_file() and path.suffix.lower() in (".yaml", ".yml", ".json")
+    }
 
 
 def _files(directory: Path) -> dict[str, str]:

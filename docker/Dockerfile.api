@@ -1,0 +1,54 @@
+# Attack Range API: Python 3.13 + uv, with the tools the commands run (terraform, ansible, az, ssh).
+FROM python:3.13-slim-bookworm
+
+ARG TERRAFORM_VERSION=1.14.4
+ARG TARGETARCH
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/app/.venv \
+    PATH="/app/.venv/bin:${PATH}"
+
+# git: ansible-galaxy role installs. openssh-client: ansible/ssh/scp. tar: GNU tar for unarchive.
+# rsync: the splunk role stages apps on the controller with rsync and ansible.posix.synchronize.
+# procps + lsof: `destroy --force` finds running terraform/ansible/ssh processes.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates curl unzip git openssh-client sshpass rsync tar bzip2 procps lsof gnupg lsb-release && \
+    rm -rf /var/lib/apt/lists/*
+
+# Terraform
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+    curl -fsSL "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${ARCH}.zip" -o /tmp/terraform.zip && \
+    unzip /tmp/terraform.zip -d /usr/local/bin terraform && \
+    rm /tmp/terraform.zip
+
+# Azure CLI (the Azure provider and image upload call `az`)
+RUN curl -fsSL https://aka.ms/InstallAzureCLIDeb | bash && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+
+WORKDIR /app
+
+# Dependencies first so source changes do not reinstall them. uv.lock is optional (gitignored).
+COPY pyproject.toml uv.lock* ./
+RUN uv sync --no-dev --no-install-project
+
+# Ansible is not a project dependency; install it into the same environment, with WinRM support.
+RUN uv pip install ansible pywinrm
+
+COPY . .
+# --inexact: a plain `uv sync` removes packages the lock file does not list, which would delete ansible.
+RUN uv sync --no-dev --inexact && \
+    ansible-playbook --version && python -c "import winrm"
+
+ENV ATTACK_RANGE_HOME=/root/.attack_range \
+    ATTACK_RANGE_API_HOST=0.0.0.0 \
+    ATTACK_RANGE_API_PORT=8000 \
+    ANSIBLE_HOST_KEY_CHECKING=False
+
+EXPOSE 8000
+
+CMD ["attack-range-api"]

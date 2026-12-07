@@ -1,0 +1,59 @@
+# Managed by attack_range_matomo. certbot adds the TLS server block.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ matomo_domain }};
+
+    root {{ matomo_root }};
+    index index.php;
+
+    add_header Referrer-Policy origin always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    # Only these PHP entry points are served.
+    location ~ ^/(index|matomo|piwik|js/index|plugins/HeatmapSessionRecording/configs)\.php$ {
+        include snippets/fastcgi-php.conf;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass unix:/run/php/php{{ matomo_php_version }}-fpm.sock;
+    }
+
+    location ~* ^.+\.php$ {
+        deny all;
+        return 403;
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location ~ ^/(config|tmp|core|lang) {
+        deny all;
+        return 403;
+    }
+
+    location ~ /\.ht {
+        deny all;
+        return 403;
+    }
+
+    location ~ js/container_.*_preview\.js$ {
+        expires off;
+        add_header Cache-Control 'private, no-cache, no-store';
+    }
+
+    location ~ \.(gif|ico|jpg|png|svg|js|css|htm|html|mp3|mp4|wav|ogg|avi|ttf|eot|woff|woff2)$ {
+        allow all;
+        expires 1h;
+        add_header Pragma public;
+        add_header Cache-Control "public";
+    }
+
+    location ~ ^/(libs|vendor|plugins|misc|node_modules) {
+        deny all;
+        return 403;
+    }
+
+    location ~/(.*\.md|LEGALNOTICE|LICENSE) {
+        default_type text/plain;
+    }
+}

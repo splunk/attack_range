@@ -66,6 +66,13 @@ spec:
             download_app_source: s3
             s3_object: cisco-security-cloud_372.tgz
   
+  services:
+    - name: Splunk Web
+      scheme: http
+      port: 8000
+      username: admin
+      password: $PASSWORD$
+
   interfaces:
     - name: eth0
       segment: mgmt

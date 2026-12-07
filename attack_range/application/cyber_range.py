@@ -1,13 +1,26 @@
-"""Cyber range: one Network, its Servers, and the bindings that realize them on one provider."""
+"""Cyber range: one Network, its Servers, its ManagedServices, and the bindings that realize them on one provider."""
 
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 from uuid import UUID
 
-from attack_range.domain.entities import Network, NetworkBinding, Server, ServerBinding
+from attack_range.domain.entities import (
+    ManagedService,
+    ManagedServiceBinding,
+    Network,
+    NetworkBinding,
+    Server,
+    ServerBinding,
+)
 from attack_range.domain.entities.common import Provider
+from attack_range.domain.entities.managed_service_binding import REALIZERS, SERVICE_ATTRIBUTES
+from attack_range.domain.entities.server import AnsibleStep
+from attack_range.domain.value_objects.references import find_references
 
-Document = Network | NetworkBinding | Server | ServerBinding
+Document = Network | NetworkBinding | Server | ServerBinding | ManagedService | ManagedServiceBinding
+
+SERVER_ATTRIBUTES = ("privateIp", "publicIp")
+"""Attributes `${server.<name>.<attribute>}` can read."""
 
 
 class CyberRangeError(ValueError):
@@ -33,6 +46,9 @@ class CyberRange:
     """Keep provisioner state next to the generated code instead of the provider's default store."""
     ssh_public_key: str = ""
     """OpenSSH public key of the range. AWS imports it as the key pair used by every server."""
+    services: list[ManagedService] = field(default_factory=list)
+    service_bindings: dict[str, ManagedServiceBinding] = field(default_factory=dict)
+    """ManagedServiceBinding of each managed service, keyed by service name."""
 
     @property
     def name(self) -> str:
@@ -50,6 +66,22 @@ class CyberRange:
     def binding(self, server: Server) -> ServerBinding:
         """Return the ServerBinding of this server."""
         return self.server_bindings[server.metadata.name]
+
+    def service_binding(self, service: ManagedService) -> ManagedServiceBinding:
+        """Return the ManagedServiceBinding of this managed service."""
+        return self.service_bindings[service.metadata.name]
+
+    @property
+    def documents(self) -> list[Document]:
+        """Every document of the range, bindings of this provider only."""
+        return [
+            self.network,
+            self.network_binding,
+            *self.servers,
+            *self.server_bindings.values(),
+            *self.services,
+            *self.service_bindings.values(),
+        ]
 
     def user_data(self, server: Server) -> Optional[str]:
         """Return the bootstrap file contents of this server."""
@@ -70,6 +102,7 @@ def assemble_cyber_range(
     networks = [document for document in documents if isinstance(document, Network)]
     all_network_bindings = [document for document in documents if isinstance(document, NetworkBinding)]
     servers = [document for document in documents if isinstance(document, Server)]
+    services = [document for document in documents if isinstance(document, ManagedService)]
 
     if provider is None:
         provider = _only_provider(all_network_bindings)
@@ -92,8 +125,14 @@ def assemble_cyber_range(
         )
     network_binding = matching[0]
 
+    service_bindings = [
+        document for document in documents
+        if isinstance(document, ManagedServiceBinding) and document.spec.provider == provider
+    ]
+
     _check_servers(network, servers)
     bindings_by_server = _bind_servers(servers, server_bindings, provider)
+    bindings_by_service = _bind_services(servers, services, service_bindings, provider)
 
     location = network_binding.spec.location
     for binding in bindings_by_server.values():
@@ -102,6 +141,13 @@ def assemble_cyber_range(
                 f"server binding '{binding.metadata.name}' location '{binding.spec.location}' "
                 f"differs from network binding location '{location}'"
             )
+    for service_binding in bindings_by_service.values():
+        if service_binding.spec.location != location:
+            raise CyberRangeError(
+                f"managed service binding '{service_binding.metadata.name}' location "
+                f"'{service_binding.spec.location}' differs from network binding location '{location}'"
+            )
+    _check_references(servers, services, bindings_by_service)
 
     files = bootstrap_files or {}
     for server in servers:
@@ -117,6 +163,8 @@ def assemble_cyber_range(
         server_bindings=bindings_by_server,
         provider=provider,
         bootstrap_files=dict(files),
+        services=services,
+        service_bindings=bindings_by_service,
     )
 
 
@@ -188,3 +236,118 @@ def _bind_servers(
     if missing:
         raise CyberRangeError(f"server '{missing[0]}' has no {provider} ServerBinding")
     return bindings
+
+
+def _bind_services(
+    servers: list[Server],
+    services: list[ManagedService],
+    service_bindings: list[ManagedServiceBinding],
+    provider: Provider,
+) -> dict[str, ManagedServiceBinding]:
+    server_names = {server.metadata.name for server in servers}
+    by_name: dict[str, ManagedService] = {}
+    for service in services:
+        name = service.metadata.name
+        if name in by_name:
+            raise CyberRangeError(f"duplicate managed service name '{name}'")
+        if name in server_names:
+            raise CyberRangeError(f"managed service '{name}' has the name of a server")
+        by_name[name] = service
+
+    bindings: dict[str, ManagedServiceBinding] = {}
+    for binding in service_bindings:
+        service_name = binding.spec.service
+        service = by_name.get(service_name)
+        if service is None:
+            raise CyberRangeError(
+                f"managed service binding '{binding.metadata.name}' names unknown managed service '{service_name}'"
+            )
+        if service_name in bindings:
+            raise CyberRangeError(f"managed service '{service_name}' has more than one {provider} ManagedServiceBinding")
+        allowed = REALIZERS.get(service.spec.type, frozenset())
+        if binding.spec.realize not in allowed:
+            choices = ", ".join(sorted(allowed)) or "none"
+            raise CyberRangeError(
+                f"managed service binding '{binding.metadata.name}' realizes '{binding.spec.realize}', "
+                f"which cannot implement a {service.spec.type}; use one of: {choices}"
+            )
+        bindings[service_name] = binding
+
+    missing = sorted(by_name.keys() - bindings.keys())
+    if missing:
+        raise CyberRangeError(f"managed service '{missing[0]}' has no {provider} ManagedServiceBinding")
+    return bindings
+
+
+def _check_references(
+    servers: list[Server],
+    services: list[ManagedService],
+    service_bindings: dict[str, ManagedServiceBinding],
+) -> None:
+    """Every reference names an existing resource and an attribute it has.
+
+    Servers are provisioned before managed services are deployed, so only managed services
+    read `${output...}` values.
+    """
+    by_server = {server.metadata.name: server for server in servers}
+    published = {
+        server.metadata.name: {
+            key
+            for step in server.spec.provisioning
+            if isinstance(step, AnsibleStep)
+            for key in step.outputs
+        }
+        for server in servers
+    }
+
+    def check(owner: str, value: object, allow_outputs: bool) -> None:
+        for reference in find_references(value):
+            if reference.kind == "server":
+                target = by_server.get(reference.name)
+                if target is None:
+                    raise CyberRangeError(f"{owner} references unknown server in {reference}")
+                if reference.attribute not in SERVER_ATTRIBUTES:
+                    raise CyberRangeError(
+                        f"{owner} references {reference}; servers have {', '.join(SERVER_ATTRIBUTES)}"
+                    )
+                if reference.attribute == "publicIp" and not any(
+                    interface.public for interface in target.spec.interfaces
+                ):
+                    raise CyberRangeError(f"{owner} references {reference}, but that server has no public interface")
+            elif reference.kind == "service":
+                binding = service_bindings.get(reference.name)
+                if binding is None:
+                    raise CyberRangeError(f"{owner} references unknown managed service in {reference}")
+                attributes = SERVICE_ATTRIBUTES.get(binding.spec.realize, ())
+                if reference.attribute not in attributes:
+                    raise CyberRangeError(
+                        f"{owner} references {reference}; {binding.spec.realize} has {', '.join(attributes)}"
+                    )
+            else:
+                if not allow_outputs:
+                    raise CyberRangeError(
+                        f"{owner} references {reference}; only managed services read provisioning outputs"
+                    )
+                if reference.name not in by_server:
+                    raise CyberRangeError(f"{owner} references unknown server in {reference}")
+                if reference.attribute not in published[reference.name]:
+                    raise CyberRangeError(
+                        f"{owner} references {reference}, but no provisioning step of server "
+                        f"'{reference.name}' lists '{reference.attribute}' in outputs"
+                    )
+
+    for server in servers:
+        owner = f"server '{server.metadata.name}'"
+        resolvable = [
+            [step.vars, step.environment] for step in server.spec.provisioning if isinstance(step, AnsibleStep)
+        ]
+        check(owner, resolvable, allow_outputs=False)
+        everywhere = find_references(server.model_dump(mode="json"))
+        if len(everywhere) != len(find_references(resolvable)):
+            raise CyberRangeError(f"{owner} has references outside provisioning vars and environment")
+    for service in services:
+        owner = f"managed service '{service.metadata.name}'"
+        render_vars = service.spec.render.vars if service.spec.render is not None else {}
+        check(owner, render_vars, allow_outputs=True)
+        if len(find_references(service.model_dump(mode="json"))) != len(find_references(render_vars)):
+            raise CyberRangeError(f"{owner} has references outside render vars")

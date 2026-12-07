@@ -23,6 +23,7 @@ The same Server document can be bound to AWS, Azure, or VMware. Instance type, i
 | `interfaces` | yes | One or more attachments to segments. The first entry is the primary interface. |
 | `bootstrap` | no | Guest bootstrap file. Delivery depends on the ServerBinding provider. |
 | `provisioning` | no | Ordered steps run on the guest after it accepts the connection in `access`. |
+| `services` | no | Services the web console lists for this server, with a link and credentials. |
 
 ### Access
 
@@ -101,7 +102,8 @@ An `ansible` step runs one role against the guest. Several roles are several ste
 | `groups` | no | Inventory groups this guest joins before the role runs. |
 | `collections` | no | Ansible collections installed before the role, for example `community.general`. |
 | `environment` | no | Environment variables for this role. These also apply to tasks the role delegates to localhost. |
-| `vars` | no | Mapping of variable names to values passed to that role. `$USER$` and `$PASSWORD$` in a value are replaced with the user name and password from `config.yaml`. |
+| `vars` | no | Mapping of variable names to values passed to that role. `$USER$` and `$PASSWORD$` in a value are replaced with the user name and password from `config.yaml`. Values and `environment` may hold `${server...}` and `${service...}` [references](references.md). |
+| `outputs` | no | Keys of the `ar_outputs` fact the role sets. After the play, each key can be read by managed services as `${output.<server>.<key>}`. |
 
 A `python` step runs one script on the guest with `python3`, as `access.username`. `source` is `local` or `remote`.
 
@@ -127,6 +129,39 @@ provisioning:
   - type: python
     source: remote
     url: https://example.com/setup.py
+```
+
+## Services
+
+`services` declares what runs on the guest so the web console can show a link and the login for each service. Nothing is installed or configured from this list. The provisioning steps do that.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | Display name, unique within the server. |
+| `scheme` | no | `http`, `https` (default), `ssh`, or `rdp`. |
+| `port` | no | 1 to 65535. Defaults to the scheme's standard port: 80, 443, 22, or 3389. |
+| `path` | no | URL path starting with `/`. Default `/`. |
+| `address` | no | `auto` (default) uses the public address when the server has one, otherwise the private address. `public` or `private` picks one. |
+| `username` | no | Login shown next to the link. |
+| `password` | no | Password shown, masked, next to the link. `$PASSWORD$` is replaced from the home config. |
+
+The host is filled in after the build from the server's recorded addresses. Before that, the console shows the service without a link. `http` and `https` services become clickable links. `ssh` and `rdp` addresses are shown for copying. A private address works only while the range VPN is connected.
+
+Changing only `services` in `update` does not run the provisioning steps again.
+
+```yaml
+services:
+  - name: Splunk Web
+    scheme: http
+    port: 8000
+    username: admin
+    password: $PASSWORD$
+  - name: Guacamole
+    scheme: http
+    port: 8080
+    path: /guacamole
+    username: admin
+    password: $PASSWORD$
 ```
 
 ## Attachment

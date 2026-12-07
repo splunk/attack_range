@@ -1,0 +1,25 @@
+- name: Configure the Matomo site
+  become: true
+  ansible.builtin.template:
+    src: matomo.nginx.j2
+    dest: /etc/nginx/sites-available/matomo
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Enable the Matomo site
+  become: true
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/matomo
+    dest: /etc/nginx/sites-enabled/matomo
+    state: link
+  notify: Reload nginx
+
+- name: Disable the default site
+  become: true
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Apply the nginx configuration before certbot reads it
+  ansible.builtin.meta: flush_handlers

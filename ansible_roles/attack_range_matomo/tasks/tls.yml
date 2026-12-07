@@ -1,0 +1,7 @@
+- name: Request a Let's Encrypt certificate
+  become: true
+  ansible.builtin.command:
+    argv: >-
+      {{ ['certbot', '--nginx', '--non-interactive', '--agree-tos', '--redirect', '-d', matomo_domain]
+         + (['-m', matomo_letsencrypt_email] if matomo_letsencrypt_email else ['--register-unsafely-without-email']) }}
+    creates: "/etc/letsencrypt/live/{{ matomo_domain }}/fullchain.pem"

@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -9,6 +10,7 @@ from rich.table import Table
 from rich.theme import Theme
 
 from attack_range.application.cyber_range import CyberRange
+from attack_range.application.guest_provisioner import SharedPeer
 from attack_range.application.provisioner import ProvisionLog
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.entities.server import Server
@@ -38,7 +40,7 @@ _THEME = Theme(
     }
 )
 
-_DONE = {"plan": "planned", "build": "built", "destroy": "destroyed", "update": "updated"}
+_DONE = {"build": "built", "destroy": "destroyed", "update": "updated", "share": "shared", "unshare": "unshared"}
 
 
 def _console(stderr: bool = False, width: Optional[int] = None) -> Console:
@@ -131,7 +133,7 @@ class CliProvisionLog(ProvisionLog):
 
 
 class CliProvisionPresenter(ProvisionOutputBoundary):
-    """Print the result of plan, build, or destroy and keep the presented value."""
+    """Print the result of build, update, or destroy and keep the presented value."""
 
     def __init__(self) -> None:
         self._out = _console()
@@ -160,6 +162,14 @@ class CliProvisionPresenter(ProvisionOutputBoundary):
         servers = dto.outputs.get("servers")
         if dto.action == "build" and isinstance(servers, dict) and servers:
             self._out.print(_servers_table(servers))
+        services = dto.outputs.get("services")
+        if dto.action in ("build", "update") and isinstance(services, dict) and services:
+            for name, entry in services.items():
+                url = entry.get("url") if isinstance(entry, dict) else None
+                if url:
+                    self._out.print(f"  [field]{escape(name)}[/]  {escape(str(url))}")
+        if dto.peer is not None:
+            _print_share(self._out, dto.action, dto.peer)
 
     def get_presented_value(self) -> Optional[ProvisionOutputDto]:
         return self._presented
@@ -232,12 +242,13 @@ class CliGetPresenter(GetRangeOutputBoundary):
         _field(self._out, "updated", _when(record.updated_at))
         if record.error:
             _field(self._out, "error", record.error)
-        _print_wireguard(self._out, record)
+        _print_wireguard(self._out, record, dto.shares)
         if dto.documents_error:
             self._out.print(f"  [error]documents[/]  {escape(dto.documents_error)}")
         elif dto.cyber_range is not None:
             _print_network(self._out, dto.cyber_range)
             _print_range_servers(self._out, dto.cyber_range, record)
+            _print_range_services(self._out, dto.cyber_range, record)
         _print_files(self._out, dto.files)
         _print_history(self._out, record)
 
@@ -275,9 +286,13 @@ class CliPrunePresenter(PruneRangesOutputBoundary):
         self._presented = dto
         if dto.deleted:
             noun = "range" if len(dto.deleted) == 1 else "ranges"
-            self._err.print(
-                f"[summary]Deleted {len(dto.deleted)} {noun} destroyed more than {dto.older_than.days} days ago.[/]"
-            )
+            if dto.older_than == timedelta(0):
+                detail = f"Deleted {len(dto.deleted)} destroyed {noun}."
+            else:
+                detail = (
+                    f"Deleted {len(dto.deleted)} {noun} destroyed more than {dto.older_than.days} days ago."
+                )
+            self._err.print(f"[summary]{detail}[/]")
         for range_id, reason in dto.failed.items():
             self._err.print(f"[error]Could not delete destroyed range {range_id}:[/] {escape(reason)}")
 
@@ -302,7 +317,7 @@ def _when(moment: Any) -> str:
     return moment.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
-def _print_wireguard(console: Console, record: RangeRecord) -> None:
+def _print_wireguard(console: Console, record: RangeRecord, shares: tuple[SharedPeer, ...] = ()) -> None:
     wireguard = record.outputs.get("wireguard")
     if not isinstance(wireguard, dict) or not wireguard.get("public_ip"):
         return
@@ -311,6 +326,35 @@ def _print_wireguard(console: Console, record: RangeRecord) -> None:
     _field(console, "endpoint", f"{wireguard['public_ip']}:51820")
     if wireguard.get("client_config"):
         _field(console, "config", str(wireguard["client_config"]))
+    if not shares:
+        return
+    table = Table(box=None, pad_edge=False, header_style="field")
+    for column in ("shared with", "address", "source", "config"):
+        table.add_column(column)
+    for peer in shares:
+        table.add_row(
+            escape(peer.name),
+            peer.address,
+            peer.source,
+            escape(str(peer.config_path)) if peer.config() is not None else "-",
+        )
+    _fit(console, table).print(table)
+
+
+def _print_share(console: Console, action: str, peer: SharedPeer) -> None:
+    if action == "unshare":
+        _field(console, "revoked", f"{escape(peer.name)}  {peer.address}")
+        return
+    opened = "  [summary](added to the perimeter)[/]" if peer.added_source else ""
+    _field(console, "shared with", escape(peer.name))
+    _field(console, "address", peer.address)
+    _field(console, "source", f"{peer.source}{opened}")
+    if peer.config_path is not None:
+        _field(console, "config", escape(str(peer.config_path)))
+        console.print(
+            f"[summary]Send this file to {escape(peer.name)} over a private channel. "
+            "It holds their private key. Revoke it with `attack-range unshare`.[/]"
+        )
 
 
 def _print_network(console: Console, cyber_range: CyberRange) -> None:
@@ -356,6 +400,28 @@ def _print_range_servers(console: Console, cyber_range: CyberRange, record: Rang
             escape(private_ip),
             escape(public_ip),
             escape(_interfaces(server)),
+        )
+    _fit(console, table).print(table)
+
+
+def _print_range_services(console: Console, cyber_range: CyberRange, record: RangeRecord) -> None:
+    if not cyber_range.services:
+        return
+    console.print()
+    console.print("[field]managed services[/]")
+    table = Table(box=None, pad_edge=False, header_style="field")
+    for column in ("service", "type", "realized by", "url"):
+        table.add_column(column)
+    published = record.outputs.get("services")
+    for service in cyber_range.services:
+        entry = published.get(service.metadata.name) if isinstance(published, dict) else None
+        url = entry.get("url") if isinstance(entry, dict) else None
+        binding = cyber_range.service_binding(service).spec
+        table.add_row(
+            escape(service.metadata.name),
+            escape(service.spec.type),
+            escape(f"{binding.provider} {binding.realize}"),
+            escape(str(url or "-")),
         )
     _fit(console, table).print(table)
 

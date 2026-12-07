@@ -11,13 +11,15 @@ from attack_range.application.overrides import DeployOverrides, override_documen
 from attack_range.application.operator import NullOperator, Operator
 from attack_range.application.provisioner import Provisioner, ProvisionerError
 from attack_range.application.range_documents import RangeDocuments
+from attack_range.application.service_deployer import NullServiceDeployer, ServiceDeployer
 from attack_range.application.range_store import RangeStore
 from attack_range.application.repository import CyberRangeRepository
-from attack_range.domain.entities.common import Provider
+from attack_range.domain.entities.common import Provider, RangeNameError, checked_range_name
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
 from .provision import ProvisionOutputBoundary, ProvisionOutputDto, interruption_message, record_failure
+from .deploy_services import deploy_services
 from .provision_guests import WaitingForVpn, provision_guests
 
 
@@ -30,6 +32,7 @@ class BuildInputDto:
     local_state: bool = False
     user_name: str = ""
     sets: tuple = ()
+    name: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,7 @@ class Build:
     _provisioner: Provisioner
     _guests: GuestProvisioner = field(factory=NullGuestProvisioner)
     _operator: Operator = field(factory=NullOperator)
+    _services: ServiceDeployer = field(factory=NullServiceDeployer)
 
     def execute(self, input_dto: BuildInputDto) -> None:
         prepared = self.prepare(input_dto)
@@ -59,6 +63,15 @@ class Build:
 
     def prepare(self, input_dto: BuildInputDto) -> Optional[PreparedBuild]:
         """Register the range and store it as building. A failure is presented and returns None."""
+        try:
+            chosen_name = checked_range_name(input_dto.name)
+        except RangeNameError as error:
+            self._output_boundary.present(ProvisionOutputDto(
+                action="build", success=False, location=input_dto.location,
+                provider=input_dto.provider, error=str(error),
+            ))
+            return None
+
         overrides = DeployOverrides(sets=input_dto.sets)
         try:
             template = override_range(
@@ -72,7 +85,7 @@ class Build:
             return None
 
         record = RangeRecord.new(
-            name=template.name,
+            name=chosen_name or template.name,
             provider=template.provider,
             location=template.location,
             source=str(Path(input_dto.location).resolve()),
@@ -118,6 +131,7 @@ class Build:
             return
         try:
             outputs = provision_guests(cyber_range, result.outputs, self._guests, self._operator)
+            deploy_services(cyber_range, outputs, self._services)
         except WaitingForVpn as paused:
             if not self._still_building(record):
                 return
@@ -149,6 +163,7 @@ class Build:
             outputs = provision_guests(
                 cyber_range, record.outputs, self._guests, self._operator, reuse_vpn=True
             )
+            deploy_services(cyber_range, outputs, self._services)
         except ProvisionerError as error:
             failed = self._failure(record, str(error))
             if failed is not None:

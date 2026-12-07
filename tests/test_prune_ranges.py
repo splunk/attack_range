@@ -83,7 +83,7 @@ def prune(store: InMemoryRangeStore, documents: RecordingDocuments, **input_args
     return boundary.presented
 
 
-def test_deletes_only_ranges_destroyed_more_than_30_days_ago() -> None:
+def test_deletes_destroyed_ranges_and_keeps_every_other_state() -> None:
     store, documents = InMemoryRangeStore(), RecordingDocuments()
     old = add(store, RangeState.DESTROYED, 31)
     recent = add(store, RangeState.DESTROYED, 29)
@@ -91,10 +91,10 @@ def test_deletes_only_ranges_destroyed_more_than_30_days_ago() -> None:
 
     presented = prune(store, documents)
 
-    assert [record.id for record in presented.deleted] == [old.id]
-    assert documents.deleted == [old.id]
-    assert set(store.records) == {recent.id, *(record.id for record in kept)}
-    assert presented.older_than == timedelta(days=30)
+    assert {record.id for record in presented.deleted} == {old.id, recent.id}
+    assert set(documents.deleted) == {old.id, recent.id}
+    assert set(store.records) == {record.id for record in kept}
+    assert presented.older_than == timedelta(0)
 
 
 def test_retention_is_configurable() -> None:
@@ -117,11 +117,11 @@ def test_failure_keeps_the_record_and_goes_on() -> None:
 
 
 @pytest.mark.parametrize("days_ago", [0, 30])
-def test_nothing_to_delete(days_ago: int) -> None:
+def test_a_positive_retention_keeps_ranges_that_are_not_old_enough(days_ago: int) -> None:
     store = InMemoryRangeStore()
     add(store, RangeState.DESTROYED, days_ago)
 
-    presented = prune(store, RecordingDocuments())
+    presented = prune(store, RecordingDocuments(), older_than=timedelta(days=30))
 
     assert presented.deleted == [] and presented.failed == {}
     assert len(store.records) == 1

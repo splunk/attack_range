@@ -8,15 +8,17 @@ from attack_range.use_cases.fail_stale_builds import FailStaleBuilds
 from attack_range.use_cases.destroy import Destroy
 from attack_range.use_cases.get_range import GetRange
 from attack_range.use_cases.list_ranges import ListRanges
-from attack_range.use_cases.plan import Plan
 from attack_range.use_cases.prune_ranges import PruneRanges
+from attack_range.use_cases.share import Share
 from attack_range.use_cases.update import Update
 from attack_range.use_cases.delete_image import DeleteUploadedImage
 from attack_range.use_cases.list_images import ListUploadedImages
 from attack_range.use_cases.upload_image import UploadImage
 from attack_range_infrastructure.azure_images import AzureCliImageDeleter, AzureCliImageUploader
 from attack_range_infrastructure.guests import AnsibleGuestProvisioner
+from attack_range_infrastructure.logs import FileLog
 from attack_range_infrastructure.processes import DirectoryCommandStopper
+from attack_range_infrastructure.services import ContentServiceDeployer
 from attack_range_infrastructure.storage import (
     AttackRangeHome,
     FileCyberRangeRepository,
@@ -53,7 +55,8 @@ class Container(containers.DeclarativeContainer):
     repository = providers.Factory(FileCyberRangeRepository, home=home)
     range_store = providers.Singleton(YamlRangeStore, home=home)
     range_documents = providers.Factory(FileRangeDocuments, home=home, repository=repository)
-    log = providers.Singleton(CliProvisionLog)
+    console_log = providers.Singleton(CliProvisionLog)
+    log = providers.Singleton(FileLog, inner=console_log)
     provisioner = providers.Factory(
         TerraformProvisioner,
         home=home,
@@ -62,15 +65,10 @@ class Container(containers.DeclarativeContainer):
     )
     operator = providers.Singleton(CliOperator)
     guests = providers.Factory(AnsibleGuestProvisioner, home=home, log=log, operator=operator)
+    services = providers.Factory(ContentServiceDeployer, home=home, log=log)
     output_boundary = providers.Singleton(CliProvisionPresenter)
     list_output_boundary = providers.Singleton(CliListPresenter)
 
-    plan_factory = providers.Factory(
-        Plan,
-        output_boundary=output_boundary,
-        repository=repository,
-        provisioner=provisioner,
-    )
     build_factory = providers.Factory(
         Build,
         output_boundary=output_boundary,
@@ -80,9 +78,21 @@ class Container(containers.DeclarativeContainer):
         provisioner=provisioner,
         guests=guests,
         operator=operator,
+        services=services,
     )
     update_factory = providers.Factory(
         Update,
+        output_boundary=output_boundary,
+        repository=repository,
+        documents=range_documents,
+        store=range_store,
+        provisioner=provisioner,
+        guests=guests,
+        operator=operator,
+        services=services,
+    )
+    share_factory = providers.Factory(
+        Share,
         output_boundary=output_boundary,
         repository=repository,
         documents=range_documents,
@@ -111,6 +121,7 @@ class Container(containers.DeclarativeContainer):
         output_boundary=get_output_boundary,
         documents=range_documents,
         store=range_store,
+        guests=guests,
     )
     upload_output_boundary = providers.Singleton(CliUploadPresenter)
     image_catalog = providers.Singleton(FileImageCatalog, home=home)

@@ -3,35 +3,38 @@
 import hashlib
 import hmac
 import os
+import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator, Optional, Sequence
 from uuid import UUID
 
+import yaml
 from dependency_injector import providers
 
 from attack_range.application.cyber_range import CyberRange
-from attack_range.application.images import PublishedImage
+from attack_range.application.images import ImageCatalogError, PublishedImage
 from attack_range.application.overrides import OverrideError, parse_field_override
-from attack_range.domain.entities.common import Provider
+from attack_range.domain.entities.common import Provider, RangeNameError, checked_range_name
 from attack_range.domain.entities.range_record import RangeRecord
+from attack_range.domain.entities.server import DEFAULT_PORTS, Service
 from attack_range.application.range_store import RangeNotFound
 from attack_range.domain.value_objects.range_state import RangeState
 from attack_range.use_cases.build import BuildInputDto
-from attack_range.use_cases.delete_image import DeleteUploadedImageInputDto, DeleteUploadedImageOutputDto
+from attack_range.use_cases.delete_image import DeleteUploadedImageInputDto
 from attack_range.use_cases.destroy import DestroyInputDto
 from attack_range.use_cases.get_range import GetRangeInputDto, GetRangeOutputDto
 from attack_range.use_cases.list_images import ListUploadedImagesOutputDto
 from attack_range.use_cases.list_ranges import ListRangesInputDto, ListRangesOutputDto
-from attack_range.use_cases.plan import PlanInputDto
 from attack_range.use_cases.provision import ProvisionOutputDto
 from attack_range.use_cases.prune_ranges import PruneRangesInputDto
+from attack_range.use_cases.share import ShareError, ShareInputDto, ShareRequest, UnshareInputDto, parse_source
 from attack_range.use_cases.update import UpdateInputDto
 from attack_range.use_cases.upload_image import (
     HyperVGeneration,
     OsType,
     UploadImageInputDto,
-    UploadImageOutputDto,
 )
 from attack_range_infrastructure.storage import (
     AttackRangeHome,
@@ -44,8 +47,11 @@ from attack_range_infrastructure.storage import (
     UserConfigError,
 )
 from attack_range_infrastructure.storage.user_config import replace_user_config
+from api import staging
 from api.operator import ApiOperator
 from api.presenters import Captured, CapturingLog
+from attack_range_infrastructure.logs import LogFolder, LogInfo, LogNotFound
+from cli.command_logs import image_logs, new_log, range_logs, run_logged
 from cli.actions.init import init_blocked_message
 from cli.container import Container
 
@@ -73,7 +79,7 @@ class CommandSession:
         self.deleted = Captured()
         self.pruned = Captured()
         for name, value in {
-            "log": self.log,
+            "console_log": self.log,
             "operator": ApiOperator(),
             "output_boundary": self.provision,
             "list_output_boundary": self.listed,
@@ -126,8 +132,14 @@ def initialize(user_name: str, password: str) -> dict[str, str]:
     return {"user_name": config.user_name, "api_key": config.api_key or ""}
 
 
-def create_template(name: str, documents: list[dict[str, Any]], files: dict[str, str]) -> dict[str, Any]:
-    """Store a range template. The documents are the range config."""
+def create_template(
+    name: str,
+    documents: list[dict[str, Any]],
+    files: dict[str, str],
+    document_files: Optional[dict[str, str]] = None,
+) -> dict[str, Any]:
+    """Store a range template. The documents are the range config, parsed or as file text."""
+    documents = [*documents, *_documents_from_files(document_files or {})]
     catalog = FileTemplateCatalog(AttackRangeHome().ensure())
     try:
         stored = catalog.create(name, documents, files)
@@ -136,6 +148,31 @@ def create_template(name: str, documents: list[dict[str, Any]], files: dict[str,
     except TemplateError as error:
         raise ApiError(str(error), 400) from error
     return _template_summary(stored)
+
+
+def _documents_from_files(document_files: dict[str, str]) -> list[dict[str, Any]]:
+    """Read every YAML document in the given config files. JSON is YAML, so .json files read the same way."""
+    documents: list[dict[str, Any]] = []
+    for name, text in document_files.items():
+        if not name.lower().endswith(_DOCUMENT_SUFFIXES):
+            raise ApiError(f"{name}: expected a .yaml, .yml, or .json file", 400)
+        try:
+            loaded = [item for item in yaml.safe_load_all(text) if item is not None]
+        except yaml.YAMLError as error:
+            raise ApiError(f"{name}: {_yaml_problem(error)}", 400) from error
+        if not loaded:
+            raise ApiError(f"{name}: the file has no documents", 400)
+        for item in [entry for value in loaded for entry in (value if isinstance(value, list) else [value])]:
+            if not isinstance(item, dict):
+                raise ApiError(f"{name}: each document must be a mapping with apiVersion, kind, metadata, and spec", 400)
+            documents.append(item)
+    return documents
+
+
+def _yaml_problem(error: yaml.YAMLError) -> str:
+    mark = getattr(error, "problem_mark", None)
+    problem = getattr(error, "problem", None) or str(error)
+    return f"line {mark.line + 1}, column {mark.column + 1}: {problem}" if mark is not None else problem
 
 
 def list_templates() -> dict[str, Any]:
@@ -155,11 +192,16 @@ def get_template(name: str) -> dict[str, Any]:
         raise ApiError(str(error), 404) from error
     except TemplateError as error:
         raise ApiError(str(error), 400) from error
-    return {**_template_summary(stored), "documents": list(stored.documents), "files": stored.files}
+    return {
+        **_template_summary(stored),
+        "documents": list(stored.documents),
+        "document_files": stored.document_files,
+        "files": stored.files,
+    }
 
 
 def source_directory(location: str | None, template: str | None) -> Path:
-    """The template directory for a plan or build, from a path or a stored name."""
+    """The template directory for a build, from a path or a stored name."""
     if template is not None:
         catalog = FileTemplateCatalog(AttackRangeHome().ensure())
         try:
@@ -173,28 +215,20 @@ def source_directory(location: str | None, template: str | None) -> Path:
     return Path(location)
 
 
-def plan(location: Path, provider: Provider | None, terraform: str, sets: list[str]) -> tuple[dict[str, Any], int]:
-    parsed = _sets(sets)
-    session = CommandSession(terraform)
-    session.container.plan_factory().execute(PlanInputDto(
-        location=location,
-        provider=provider,
-        user_name=session.user_name(),
-        sets=parsed,
-    ))
-    return _provision(session)
-
-
 def build(
     location: Path,
     provider: Provider | None,
     local_state: bool,
-    terraform: str,
     sets: list[str],
+    name: str | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Register the range, then create its infrastructure without holding the request."""
+    try:
+        chosen_name = checked_range_name(name)
+    except RangeNameError as error:
+        raise ApiError(str(error), 400) from error
     parsed = _sets(sets)
-    session = CommandSession(terraform)
+    session = CommandSession()
     use_case = session.container.build_factory()
     requested = BuildInputDto(
         location=location,
@@ -202,20 +236,16 @@ def build(
         local_state=local_state,
         user_name=session.user_name(),
         sets=parsed,
+        name=chosen_name,
     )
     prepared = use_case.prepare(requested)
     if prepared is None:
         return _provision(session)
     record = prepared.record
-
-    def deploy() -> None:
-        try:
-            use_case.deploy(requested, prepared)
-        except BaseException:
-            return
-
-    threading.Thread(target=deploy, name=f"build-{record.id}", daemon=True).start()
-    return _accepted(record)
+    log_path = _start_range_command(
+        session, record, "build", lambda: use_case.deploy(requested, prepared)
+    )
+    return _accepted(record, log_path)
 
 
 def continue_range(range_id: UUID, terraform: str) -> tuple[dict[str, Any], int]:
@@ -233,24 +263,38 @@ def continue_range(range_id: UUID, terraform: str) -> tuple[dict[str, Any], int]
     record = record.transition(RangeState.BUILDING)
     store.update(record)
     use_case = session.container.build_factory()
+    log_path = _start_range_command(
+        session, record, "continue", lambda: use_case.continue_after_vpn(record)
+    )
+    return _accepted(record, log_path)
 
-    def resume() -> None:
+
+def _start_range_command(
+    session: CommandSession, record: RangeRecord, action: str, work: Callable[[], None]
+) -> Path:
+    """Run `work` in a background thread with its output in a new range log. Returns the log path."""
+    container = session.container
+    path = new_log(range_logs(container, record.id), action)
+    subject = f"{record.name} ({record.id})"
+
+    def run() -> None:
         try:
-            use_case.continue_after_vpn(record)
+            run_logged(container, path, action, subject, work, container.output_boundary())
         except BaseException:
             return
 
-    threading.Thread(target=resume, name=f"continue-{record.id}", daemon=True).start()
-    return _accepted(record)
+    threading.Thread(target=run, name=f"{action}-{record.id}", daemon=True).start()
+    return path
 
 
-def _accepted(record: RangeRecord) -> tuple[dict[str, Any], int]:
+def _accepted(record: RangeRecord, log_path: Path, action: str = "build") -> tuple[dict[str, Any], int]:
     return {
-        "action": "build",
+        "action": action,
         "range_id": str(record.id),
         "name": record.name,
         "provider": str(record.provider),
         "state": str(record.state),
+        "log_id": log_path.stem,
     }, 202
 
 
@@ -262,21 +306,63 @@ def _vpn_is_up(session: CommandSession, record: RangeRecord) -> bool:
     return bool(session.container.guests().vpn_reaches(private_ip))
 
 
-def update_add(range_id: UUID, location: Path, terraform: str, sets: list[str]) -> tuple[dict[str, Any], int]:
+def update_add(
+    range_id: UUID,
+    location: Optional[Path],
+    terraform: str,
+    sets: list[str],
+    documents: Optional[dict[str, str]] = None,
+) -> tuple[dict[str, Any], int]:
     parsed = _sets(sets)
     session = CommandSession(terraform)
-    session.container.update_factory().execute(UpdateInputDto(
-        range_id=range_id,
-        location=location,
-        sets=parsed,
-    ))
-    return _provision(session)
+    with _documents_location(location, documents) as source:
+        return _start_update(session, UpdateInputDto(range_id=range_id, location=source, sets=parsed))
 
 
-def update_change(range_id: UUID, location: Path, terraform: str) -> tuple[dict[str, Any], int]:
+def update_change(
+    range_id: UUID,
+    location: Optional[Path],
+    terraform: str,
+    sets: Sequence[str] = (),
+    documents: Optional[dict[str, str]] = None,
+) -> tuple[dict[str, Any], int]:
+    parsed = _sets(list(sets))
     session = CommandSession(terraform)
-    session.container.update_factory().execute(UpdateInputDto(range_id=range_id, location=location, mode="change"))
-    return _provision(session)
+    with _documents_location(location, documents) as source:
+        return _start_update(
+            session, UpdateInputDto(range_id=range_id, location=source, mode="change", sets=parsed)
+        )
+
+
+_DOCUMENT_SUFFIXES = (".yaml", ".yml", ".json")
+
+
+@contextmanager
+def _documents_location(
+    location: Optional[Path], documents: Optional[dict[str, str]]
+) -> Iterator[Optional[Path]]:
+    """The path to read, or a temporary folder holding documents sent in the request.
+
+    The update reads the folder before `_start_update` returns, so it is removed afterwards.
+    A `.json` file is stored as `.yaml`: the documents are read as YAML, and JSON is YAML.
+    """
+    if documents is None:
+        yield location
+        return
+    if not documents:
+        raise ApiError("expected at least one document", 400)
+    with tempfile.TemporaryDirectory(prefix="attack-range-update-") as folder:
+        for name, text in documents.items():
+            base = Path(name.strip())
+            if not name.strip() or base.name != name.strip() or base.name.startswith("."):
+                raise ApiError(f"invalid document file name: {name!r}", 400)
+            if base.suffix.lower() not in _DOCUMENT_SUFFIXES:
+                raise ApiError(f"{name}: expected a .yaml, .yml, or .json file", 400)
+            target = Path(folder) / (base.stem + ".yaml" if base.suffix.lower() == ".json" else base.name)
+            if target.exists():
+                raise ApiError(f"two documents would be written to {target.name}", 400)
+            target.write_text(text)
+        yield Path(folder)
 
 
 def update_remove(range_id: UUID, files: list[str], terraform: str) -> tuple[dict[str, Any], int]:
@@ -284,35 +370,57 @@ def update_remove(range_id: UUID, files: list[str], terraform: str) -> tuple[dic
     if any(not name for name in names):
         raise ApiError("expected config file names", 400)
     session = CommandSession(terraform)
-    session.container.update_factory().execute(UpdateInputDto(range_id=range_id, files=names))
-    return _provision(session)
+    return _start_update(session, UpdateInputDto(range_id=range_id, files=names))
+
+
+def _start_update(session: CommandSession, requested: UpdateInputDto) -> tuple[dict[str, Any], int]:
+    """Store the document change, then apply it without holding the request."""
+    use_case = session.container.update_factory()
+    prepared = use_case.begin(requested)
+    if prepared is None:
+        return _provision(session)
+    log_path = _start_range_command(session, prepared.record, "update", lambda: use_case.finish(prepared))
+    return _accepted(prepared.record, log_path, "update")
+
+
+def share(range_id: UUID, name: str, source: str, terraform: str) -> tuple[dict[str, Any], int]:
+    """Start giving `name` a WireGuard peer, opening the perimeter to `source` when it needs it."""
+    try:
+        network = parse_source(source)
+    except ShareError as error:
+        raise ApiError(str(error), 400) from error
+    session = CommandSession(terraform)
+    return _start_share(session, ShareInputDto(range_id=range_id, name=name.strip(), source=network))
+
+
+def unshare(range_id: UUID, name: str, keep_source: bool, terraform: str) -> tuple[dict[str, Any], int]:
+    """Start revoking the share `name`."""
+    session = CommandSession(terraform)
+    return _start_share(session, UnshareInputDto(range_id=range_id, name=name.strip(), keep_source=keep_source))
+
+
+def _start_share(session: CommandSession, requested: ShareRequest) -> tuple[dict[str, Any], int]:
+    action = "share" if isinstance(requested, ShareInputDto) else "unshare"
+    use_case = session.container.share_factory()
+    prepared = use_case.begin(requested)
+    if prepared is None:
+        return _provision(session)
+    log_path = _start_range_command(session, prepared.record, action, lambda: use_case.finish(prepared))
+    return _accepted(prepared.record, log_path, action)
 
 
 def destroy(range_id: UUID, terraform: str, force: bool = False) -> tuple[dict[str, Any], int]:
     """Store the range as destroying and remove its infrastructure in the background.
 
-    `force` also destroys a range that is still building and stops that build's commands.
+    `force` also destroys a range that is still building or destroying, and stops its running commands first.
     """
     session = CommandSession(terraform)
     use_case = session.container.destroy_factory()
     record = use_case.begin(DestroyInputDto(range_id=range_id, force=force))
     if record is None:
         return _provision(session)
-
-    def remove() -> None:
-        try:
-            use_case.finish(record)
-        except BaseException:
-            return
-
-    threading.Thread(target=remove, name=f"destroy-{record.id}", daemon=True).start()
-    return {
-        "action": "destroy",
-        "range_id": str(record.id),
-        "name": record.name,
-        "provider": str(record.provider),
-        "state": str(record.state),
-    }, 202
+    log_path = _start_range_command(session, record, "destroy", lambda: use_case.finish(record))
+    return _accepted(record, log_path, "destroy")
 
 
 def list_ranges(include_destroyed: bool) -> dict[str, Any]:
@@ -345,44 +453,162 @@ def list_images() -> tuple[dict[str, Any], int]:
 def upload_image(
     path: Path, region: str, os_type: OsType, generation: HyperVGeneration,
 ) -> tuple[dict[str, Any], int]:
+    """Start uploading a VHD in the background. Follow the returned log for progress."""
+    if not path.is_file():
+        raise ApiError(f"{path} is not a file on this machine.", 400)
     session = CommandSession()
-    session.container.upload_factory().execute(UploadImageInputDto(
+    requested = UploadImageInputDto(
         path=path,
         region=region,
         user_name=session.user_name(),
         os_type=os_type,
         hyper_v_generation=generation,
-    ))
-    uploaded = _value(session.uploaded, "upload")
-    assert isinstance(uploaded, UploadImageOutputDto)
-    body = {
-        "success": uploaded.success,
-        "path": str(uploaded.path),
-        "region": uploaded.region,
-        "image_id": uploaded.image_id,
-        "resource_group": uploaded.resource_group,
-        "image_name": uploaded.image_name,
-        "error": uploaded.error,
-        "log": session.log.lines,
-    }
-    return body, 200 if uploaded.success else 400
+    )
+    container = session.container
+
+    def work() -> None:
+        container.upload_factory().execute(requested)
+        _discard_staged_after_success(path, session.uploaded)
+
+    log_path = _start_image_command(session, "upload", path.name, str(path), work, session.uploaded)
+    return {"action": "upload", "path": str(path), "region": region, "log_id": log_path.stem}, 202
+
+
+def _discard_staged_after_success(path: Path, boundary: Captured) -> None:
+    """Remove a file received through `/images/uploads` once its image exists. A failure keeps it for a retry."""
+    getter = getattr(boundary, "get_presented_value", None)
+    presented = getter() if callable(getter) else getattr(boundary, "presented", None)
+    if presented is None or not getattr(presented, "success", False):
+        return
+    home = AttackRangeHome()
+    upload_id = staging.staged_upload_of(home, path)
+    if upload_id is None:
+        return
+    try:
+        staging.discard(home, upload_id)
+    except (staging.StagingError, OSError):
+        return
+
+
+def start_staged(name: str, size: int, head_sha256: str, tail_sha256: str) -> dict[str, Any]:
+    with _staging_errors():
+        return staging.start_upload(AttackRangeHome(), staging.Fingerprint(name, size, head_sha256, tail_sha256))
+
+
+def staged_status(upload_id: str) -> dict[str, Any]:
+    with _staging_errors():
+        return staging.upload_status(AttackRangeHome(), upload_id)
+
+
+def staged_chunk(upload_id: str, offset: int) -> dict[str, Any]:
+    from flask import request
+
+    with _staging_errors():
+        return staging.write_chunk(AttackRangeHome(), upload_id, offset, request.stream, request.content_length)
+
+
+def discard_staged(upload_id: str) -> tuple[str, int]:
+    with _staging_errors():
+        staging.discard(AttackRangeHome(), upload_id)
+    return "", 204
+
+
+@contextmanager
+def _staging_errors() -> Iterator[None]:
+    try:
+        yield
+    except staging.StagingError as error:
+        raise ApiError(str(error), error.status) from error
 
 
 def delete_image(name: str) -> tuple[dict[str, Any], int]:
-    """Delete an uploaded image. The request is the confirmation."""
+    """Start deleting an uploaded image in the background. The request is the confirmation."""
     session = CommandSession()
-    session.container.delete_image_factory().execute(DeleteUploadedImageInputDto(name=name))
-    deleted = _value(session.deleted, "upload delete")
-    assert isinstance(deleted, DeleteUploadedImageOutputDto)
-    body = {
-        "success": deleted.success,
-        "name": deleted.name,
-        "resource_group": deleted.resource_group,
-        "image_id": deleted.image_id,
-        "error": deleted.error,
-        "log": session.log.lines,
+    container = session.container
+    try:
+        images = container.image_catalog().list()
+    except ImageCatalogError as error:
+        raise ApiError(str(error), 400) from error
+    matches = [image for image in images if name in (image.name, image.image_id)]
+    if not matches:
+        raise ApiError(f"No uploaded image named {name}.", 404)
+    log_path = _start_image_command(
+        session, "delete", name, name,
+        lambda: container.delete_image_factory().execute(DeleteUploadedImageInputDto(name=name)),
+        session.deleted,
+    )
+    return {"action": "delete", "name": name, "log_id": log_path.stem}, 202
+
+
+def _start_image_command(
+    session: CommandSession,
+    action: str,
+    file_subject: str,
+    subject: str,
+    work: Callable[[], None],
+    boundary: Captured,
+) -> Path:
+    container = session.container
+    path = new_log(image_logs(container), action, file_subject)
+
+    def run() -> None:
+        try:
+            run_logged(container, path, action, subject, work, boundary)
+        except BaseException:
+            return
+
+    threading.Thread(target=run, name=f"image-{action}-{path.stem}", daemon=True).start()
+    return path
+
+
+def list_range_logs(range_id: UUID) -> dict[str, Any]:
+    session = CommandSession()
+    try:
+        session.container.range_store().get(range_id)
+    except RangeNotFound as error:
+        raise ApiError(str(error), 404) from error
+    return {"logs": [_log_info(info) for info in range_logs(session.container, range_id).list()]}
+
+
+def read_range_log(range_id: UUID, log_id: str, offset: int) -> dict[str, Any]:
+    return _read_log(range_logs(CommandSession().container, range_id), log_id, offset)
+
+
+def list_image_logs() -> dict[str, Any]:
+    return {"logs": [_log_info(info) for info in image_logs(CommandSession().container).list()]}
+
+
+def read_image_log(log_id: str, offset: int) -> dict[str, Any]:
+    return _read_log(image_logs(CommandSession().container), log_id, offset)
+
+
+def _read_log(folder: LogFolder, log_id: str, offset: int) -> dict[str, Any]:
+    try:
+        chunk = folder.read(log_id, offset)
+    except LogNotFound as error:
+        raise ApiError(str(error), 404) from error
+    return {
+        "id": chunk.id,
+        "text": chunk.text,
+        "offset": chunk.offset,
+        "size": chunk.size,
+        "finished": chunk.finished,
+        "status": chunk.status,
+        "error": chunk.error,
     }
-    return body, 200 if deleted.success else _missing_status(deleted.error)
+
+
+def _log_info(info: LogInfo) -> dict[str, Any]:
+    return {
+        "id": info.id,
+        "action": info.action,
+        "subject": info.subject,
+        "started_at": info.started_at or None,
+        "finished": info.finished,
+        "status": info.status,
+        "error": info.error,
+        "size": info.size,
+    }
 
 
 def _sets(values: list[str]):
@@ -457,8 +683,20 @@ def _detail(got: GetRangeOutputDto) -> dict[str, Any]:
     detail["outputs"] = data["outputs"]
     detail["history"] = data["history"]
     detail["files"] = _files(got.files)
+    detail["file_contents"] = _file_contents(got.files)
     detail["documents_error"] = got.documents_error
     detail["wireguard_config"] = _wireguard_config(got.record)
+    detail["shares"] = [
+        {
+            "name": peer.name,
+            "address": peer.address,
+            "source": peer.source,
+            "added_source": peer.added_source,
+            "created_at": peer.created_at,
+            "config": peer.config(),
+        }
+        for peer in got.shares
+    ]
     detail["network"] = None
     detail["servers"] = []
     if got.cyber_range is not None:
@@ -473,6 +711,9 @@ def _network(cyber_range: CyberRange) -> dict[str, Any]:
     return {
         "name": network.metadata.name,
         "cidr": str(network.spec.address_space.cidr),
+        "perimeter": None
+        if network.spec.perimeter is None
+        else [str(source) for source in network.spec.perimeter.sources],
         "segments": [
             {
                 "name": segment.name,
@@ -499,8 +740,35 @@ def _servers(cyber_range: CyberRange, outputs: dict[str, Any]) -> list[dict[str,
                 f"{interface.name} {interface.segment} {interface.address}"
                 for interface in server.spec.interfaces
             ],
+            "services": [_service(service, entry) for service in server.spec.services],
         })
     return servers
+
+
+def _service(service: Service, entry: dict[str, Any]) -> dict[str, Any]:
+    """A declared service with its URL once the build has recorded the server's addresses."""
+    public, private = entry.get("public_ip"), entry.get("private_ip")
+    if service.address == "public":
+        host = public
+    elif service.address == "private":
+        host = private
+    else:
+        host = public or private
+    host = host if isinstance(host, str) and host else None
+    port = service.port or DEFAULT_PORTS[service.scheme]
+    url = None
+    if host is not None:
+        suffix = "" if port == DEFAULT_PORTS[service.scheme] else f":{port}"
+        url = f"{service.scheme}://{host}{suffix}{service.path}"
+    return {
+        "name": service.name,
+        "scheme": service.scheme,
+        "port": port,
+        "host": host,
+        "url": url,
+        "username": service.username,
+        "password": service.password,
+    }
 
 
 def _files(paths: tuple[Path, ...]) -> list[str]:
@@ -508,6 +776,25 @@ def _files(paths: tuple[Path, ...]) -> list[str]:
         return []
     root = Path(os.path.commonpath([path.parent for path in paths]))
     return [str(path.relative_to(root)) for path in paths]
+
+
+_MAX_FILE_BYTES = 512 * 1024
+
+
+def _file_contents(paths: tuple[Path, ...]) -> dict[str, str]:
+    """Text of each config file, keyed by the same relative name `_files` gives it.
+
+    A file that cannot be read as text, or is larger than 512 KiB, is left out.
+    """
+    contents: dict[str, str] = {}
+    for name, path in zip(_files(paths), paths):
+        try:
+            if path.stat().st_size > _MAX_FILE_BYTES:
+                continue
+            contents[name] = path.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+    return contents
 
 
 def _image(image: PublishedImage) -> dict[str, str]:

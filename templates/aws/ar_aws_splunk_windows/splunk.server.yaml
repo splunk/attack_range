@@ -80,6 +80,19 @@ spec:
             port: 3389
             username: Administrator
             password: $PASSWORD$
+  services:
+    - name: Splunk Web
+      scheme: http
+      port: 8000
+      username: admin
+      password: $PASSWORD$
+    - name: Guacamole
+      scheme: http
+      port: 8080
+      path: /guacamole
+      username: admin
+      password: $PASSWORD$
+
   interfaces:
     - name: eth0
       segment: mgmt

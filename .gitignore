@@ -6,6 +6,10 @@ apps/*
 custom_images/*
 !custom_images/.gitkeep
 
+# web console
+web/node_modules/
+web/dist/
+
 # uv lockfile
 uv.lock
 

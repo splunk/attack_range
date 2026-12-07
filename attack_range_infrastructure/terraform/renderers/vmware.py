@@ -12,6 +12,7 @@ from attack_range.domain.entities import Server
 from attack_range.domain.entities.network_binding import VmwareNetworkBindingSpec
 from attack_range.domain.entities.server_binding import VmwareServerBindingSpec
 
+from .services import render_services
 from .base import RenderError, Renderer, TerraformDocument, cloud_name, data_ref, ref, tf_name
 
 DATACENTER = "network"
@@ -46,6 +47,8 @@ class VmwareRenderer(Renderer):
         for server in cyber_range.servers:
             servers[server.metadata.name] = self._server(doc, cyber_range, binding, server)
         doc.add_output("servers", servers)
+        if cyber_range.services:
+            doc.add_output("services", render_services(doc, cyber_range))
         return doc.to_dict()
 
     def _server(

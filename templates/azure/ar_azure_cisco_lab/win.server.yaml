@@ -25,6 +25,12 @@ spec:
         attack_range_windows_password: $PASSWORD$
         attack_range_windows_splunk_ip: 10.0.2.10
         attack_range_windows_uf_url: https://download.splunk.com/products/universalforwarder/releases/10.6.2.5/windows/splunkforwarder-10.6.2.5-b07ce3b48d58-windows-x64.msi
+  services:
+    - name: Remote Desktop
+      scheme: rdp
+      username: AzureAdmin
+      password: $PASSWORD$
+
   interfaces:
     - name: eth0
       segment: inside

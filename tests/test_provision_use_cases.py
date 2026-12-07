@@ -1,7 +1,7 @@
 import dataclasses
 from datetime import timedelta
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Optional, Sequence, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,6 +11,7 @@ from attack_range.application.guest_provisioner import GatewayConfig, GuestProvi
 from attack_range.application.operator import Operator
 from attack_range.application.provisioner import ProvisionResult, Provisioner, ProvisionerError
 from attack_range.application.range_documents import RangeDocuments
+from attack_range.application.range_store import RangeNotFound
 from attack_range.application.repository import CyberRangeRepository
 from attack_range_infrastructure.storage.file_cyber_range_repository import FileCyberRangeRepository
 from attack_range.domain.entities.common import Provider
@@ -24,7 +25,6 @@ from attack_range.use_cases.list_ranges import (
     ListRangesOutputBoundary,
     ListRangesOutputDto,
 )
-from attack_range.use_cases.plan import Plan, PlanInputDto
 from attack_range.use_cases.provision import ProvisionOutputBoundary, ProvisionOutputDto
 from attack_range.use_cases.provision_guests import provision_guests
 from conftest import load_cyber_range
@@ -154,6 +154,7 @@ def build(
     documents: Optional[InMemoryDocuments] = None,
     local_state: bool = False,
     user_name: str = "",
+    name: Optional[str] = None,
 ) -> ProvisionOutputDto:
     boundary = RecordingBoundary()
     Build(
@@ -162,7 +163,9 @@ def build(
         documents=documents or InMemoryDocuments(cyber_range),
         store=store,
         provisioner=provisioner,
-    ).execute(BuildInputDto(location=Path("range"), provider="aws", local_state=local_state, user_name=user_name))
+    ).execute(BuildInputDto(
+        location=Path("range"), provider="aws", local_state=local_state, user_name=user_name, name=name,
+    ))
     return boundary.presented
 
 
@@ -188,33 +191,51 @@ def destroy(
     return boundary.presented
 
 
-def test_plan_registers_nothing(cyber_range: CyberRange) -> None:
-    boundary, repository, provisioner = RecordingBoundary(), InMemoryRepository(cyber_range), RecordingProvisioner()
-
-    Plan(output_boundary=boundary, repository=repository, provisioner=provisioner).execute(
-        PlanInputDto(location=Path("range"), provider="aws")
-    )
-
-    assert repository.requests == [(Path("range"), "aws")]
-    assert provisioner.actions == ["plan"]
-    assert provisioner.calls[0][1].id is None
-    assert boundary.presented == ProvisionOutputDto(
-        action="plan", success=True, location=Path("range"), cyber_range="ar", provider="aws", output="ok",
-    )
-
-
-def test_plan_presents_provisioner_error(cyber_range: CyberRange) -> None:
+def test_build_rejects_a_bad_name() -> None:
     boundary = RecordingBoundary()
 
-    Plan(
+    store = InMemoryRangeStore()
+    Build(
         output_boundary=boundary,
-        repository=InMemoryRepository(cyber_range),
-        provisioner=RecordingProvisioner(error="no credentials"),
-    ).execute(PlanInputDto(location=Path("range")))
+        repository=InMemoryRepository(),
+        documents=InMemoryDocuments(cast(CyberRange, None)),
+        store=store,
+        provisioner=RecordingProvisioner(),
+    ).execute(BuildInputDto(location=Path("range"), name="Bad Name"))
 
-    assert not boundary.presented.success
-    assert boundary.presented.error == "no credentials"
-    assert boundary.presented.cyber_range == "ar"
+    assert boundary.presented is not None
+    assert boundary.presented.success is False
+    assert boundary.presented.error is not None
+    assert "lowercase letter or digit" in boundary.presented.error
+    assert store.list() == []
+
+
+def test_build_without_a_name_keeps_the_network_name(store: InMemoryRangeStore) -> None:
+    cyber_range = load_cyber_range(
+        Path(__file__).resolve().parents[1] / "templates" / "aws" / "ar_aws_splunk_minimal"
+    )
+    provisioner = RecordingProvisioner(ProvisionResult(success=True, output="ok", outputs={"servers": {}}))
+
+    presented = build(cyber_range, store, provisioner, name="  ")
+
+    assert presented.success
+    assert store.get(presented.range_id).name == cyber_range.name
+
+
+def test_build_stores_a_chosen_name(store: InMemoryRangeStore) -> None:
+    cyber_range = load_cyber_range(
+        Path(__file__).resolve().parents[1] / "templates" / "aws" / "ar_aws_splunk_minimal"
+    )
+    provisioner = RecordingProvisioner(ProvisionResult(
+        success=True, output="ok", outputs={"servers": {"splunk": {"private_ip": "10.0.2.10"}}},
+    ))
+
+    presented = build(cyber_range, store, provisioner, name="Windows-Lab")
+
+    assert presented.success
+    record = store.get(presented.range_id)
+    assert record.name == "windows-lab"
+    assert provisioner.calls[0][1].name == cyber_range.name
 
 
 def test_build_registers_and_builds(cyber_range: CyberRange, store: InMemoryRangeStore) -> None:
@@ -494,7 +515,7 @@ def test_interrupted_build_is_recorded(cyber_range: CyberRange, store: InMemoryR
     assert record.error == "interrupted"
 
 
-def test_destroy_keeps_record_and_cleans_code(cyber_range: CyberRange, store: InMemoryRangeStore) -> None:
+def test_destroy_removes_the_range(cyber_range: CyberRange, store: InMemoryRangeStore) -> None:
     range_id = build(cyber_range, store, RecordingProvisioner(), local_state=True).range_id
     provisioner = RecordingProvisioner()
 
@@ -505,9 +526,8 @@ def test_destroy_keeps_record_and_cleans_code(cyber_range: CyberRange, store: In
     assert provisioner.actions == ["destroy", "clean"]
     destroyed = provisioner.calls[0][1]
     assert destroyed.id == range_id and destroyed.local_state
-    record = store.get(range_id)
-    assert record.state is RangeState.DESTROYED
-    assert record.outputs == {}
+    with pytest.raises(RangeNotFound):
+        store.get(range_id)
 
 
 def test_force_destroys_a_range_that_is_still_building(store: InMemoryRangeStore, home_root: Path) -> None:
@@ -534,7 +554,37 @@ def test_force_destroys_a_range_that_is_still_building(store: InMemoryRangeStore
     assert presented.state is RangeState.DESTROYED
     assert stopped == [range_id]
     assert provisioner.actions == ["destroy", "clean"]
-    assert store.get(range_id).history[-2].message == "forced while building"
+    with pytest.raises(RangeNotFound):
+        store.get(range_id)
+
+
+def test_force_destroys_a_range_that_is_still_destroying(store: InMemoryRangeStore, home_root: Path) -> None:
+    cyber_range = FileCyberRangeRepository().load(
+        Path(__file__).resolve().parents[1] / "templates" / "aws" / "ar_aws_splunk_minimal"
+    )
+    range_id = build(cyber_range, store, RecordingProvisioner()).range_id
+    store.update(store.get(range_id).transition(RangeState.DESTROYING))
+    stopped: list[UUID] = []
+
+    class Stopper:
+        def stop(self, range_id: UUID) -> None:
+            stopped.append(range_id)
+
+    refused = destroy(cyber_range, store, RecordingProvisioner(), range_id, commands=Stopper())
+    assert not refused.success
+    assert "cannot become destroying" in refused.error
+    assert stopped == []
+    assert store.get(range_id).state is RangeState.DESTROYING
+
+    provisioner = RecordingProvisioner()
+    presented = destroy(cyber_range, store, provisioner, range_id, force=True, commands=Stopper())
+
+    assert presented.success
+    assert presented.state is RangeState.DESTROYED
+    assert stopped == [range_id]
+    assert provisioner.actions == ["destroy", "clean"]
+    with pytest.raises(RangeNotFound):
+        store.get(range_id)
 
 
 def test_destroy_unknown_range(cyber_range: CyberRange, store: InMemoryRangeStore) -> None:
@@ -555,8 +605,8 @@ def test_destroy_twice_is_refused(cyber_range: CyberRange, store: InMemoryRangeS
     presented = destroy(cyber_range, store, provisioner, range_id)
 
     assert not presented.success
-    assert "cannot become destroying" in presented.error
-    assert presented.state is RangeState.DESTROYED
+    assert "no cyber range with id" in presented.error
+    assert provisioner.calls == []
     assert provisioner.calls == []
 
 

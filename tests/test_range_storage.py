@@ -96,6 +96,9 @@ def test_delete_removes_the_range_folder(home: AttackRangeHome, ar_template_dir:
     record = new_record()
     store.create(record)
     documents.import_documents(record.id, ar_template_dir)
+    (home.range_dir(record.id) / "notes.txt").write_text("keep")
+    (home.keys_dir(record.id)).mkdir()
+    (home.keys_dir(record.id) / "id_rsa").write_text("secret")
 
     documents.delete(record.id)
     documents.delete(record.id)
@@ -105,18 +108,6 @@ def test_delete_removes_the_range_folder(home: AttackRangeHome, ar_template_dir:
     assert store.list() == []
     with pytest.raises(RangeNotFound):
         store.delete(record.id)
-
-
-def test_delete_keeps_folder_with_other_files(home: AttackRangeHome) -> None:
-    store = YamlRangeStore(home)
-    record = new_record()
-    store.create(record)
-    (home.range_dir(record.id) / "notes.txt").write_text("keep")
-
-    store.delete(record.id)
-
-    assert (home.range_dir(record.id) / "notes.txt").is_file()
-    assert store.list() == []
 
 
 def test_import_copies_documents_and_user_data(home: AttackRangeHome, lab_dir: Path) -> None:

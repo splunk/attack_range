@@ -1,0 +1,42 @@
+- name: Download Matomo
+  become: true
+  ansible.builtin.get_url:
+    url: "https://builds.matomo.org/matomo-{{ matomo_version }}.zip"
+    dest: /tmp/matomo.zip
+    mode: "0644"
+
+- name: Unpack Matomo
+  become: true
+  ansible.builtin.unarchive:
+    src: /tmp/matomo.zip
+    dest: "{{ matomo_root | dirname }}"
+    remote_src: true
+    creates: "{{ matomo_root }}/index.php"
+
+- name: Install the ExtraTools plugin
+  become: true
+  ansible.builtin.git:
+    repo: "{{ matomo_extratools_repository }}"
+    version: "{{ matomo_extratools_version }}"
+    dest: "{{ matomo_root }}/plugins/ExtraTools"
+    depth: 1
+    force: true
+
+- name: Load ExtraTools console commands before Matomo is installed
+  become: true
+  ansible.builtin.copy:
+    dest: "{{ matomo_root }}/config/common.config.ini.php"
+    content: |
+      ; <?php exit; ?> DO NOT REMOVE THIS LINE
+      [General]
+      always_load_commands_from_plugin=ExtraTools
+    mode: "0640"
+
+- name: Give the web server the Matomo files
+  become: true
+  ansible.builtin.file:
+    path: "{{ matomo_root }}"
+    owner: www-data
+    group: www-data
+    recurse: true
+  changed_when: false

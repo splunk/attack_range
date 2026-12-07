@@ -11,3 +11,5 @@ vpn_endpoint: ""
 vpn_clients_dir: /etc/wireguard
 client_config_local_dir: client_configs
 vpn_clients: []
+# Peers whose keys and client file are deleted from the gateway.
+vpn_revoked_clients: []

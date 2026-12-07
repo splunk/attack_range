@@ -71,6 +71,13 @@ spec:
       repository: https://github.com/splunk/attack_range
       revision: ar_v6
       rolePath: ansible_roles/attack_range_splunk_syslog
+  services:
+    - name: Splunk Web
+      scheme: http
+      port: 8000
+      username: admin
+      password: $PASSWORD$
+
   interfaces:
     - name: eth0
       segment: mgmt

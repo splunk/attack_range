@@ -18,6 +18,7 @@ from attack_range.domain.entities.server_binding import AzureServerBindingSpec, 
 
 from ..wireguard import WireGuardError, access_sources, listen_port, load_gateway, overlay_network
 
+from .services import render_services
 from .base import (
     RenderError,
     Renderer,
@@ -62,6 +63,8 @@ class AzureRenderer(Renderer):
         doc.add_output("resource_group", ref("azurerm_resource_group", RESOURCE_GROUP, "name"))
         doc.add_output("virtual_network_id", ref("azurerm_virtual_network", VIRTUAL_NETWORK, "id"))
         doc.add_output("servers", servers)
+        if cyber_range.services:
+            doc.add_output("services", render_services(doc, cyber_range))
         return doc.to_dict()
 
     def _network(self, doc: TerraformDocument, cyber_range: CyberRange, binding: AzureNetworkBindingSpec) -> None:

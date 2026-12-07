@@ -15,6 +15,9 @@ class RangeDocuments(ABC):
     def import_documents(self, range_id: UUID, source: Path) -> None:
         """Copy the documents at `source`, a directory or a single file, to the range."""
 
+    def import_content(self, range_id: UUID, source: Path) -> None:
+        """Copy the managed service content folders named by the documents at `source`."""
+
     @abstractmethod
     def paths(self, range_id: UUID) -> list[Path]:
         """Absolute paths of the YAML documents and user-data files stored for the range."""

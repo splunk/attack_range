@@ -5,6 +5,8 @@ and they connect to each server's private address. Independent servers are provi
 together. A server that follows another starts after that play succeeds.
 """
 
+import dataclasses
+import json
 import os
 import re
 import shutil
@@ -14,12 +16,15 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+from uuid import UUID
 
 import yaml
 
 from attack_range.application.cyber_range import CyberRange
-from attack_range.application.guest_provisioner import GatewayConfig, GuestProvisioner
+from attack_range.application.guest_provisioner import GatewayConfig, GuestProvisioner, PeerRequest, SharedPeer
 from attack_range.application.operator import NullOperator, Operator
 from attack_range.application.provisioner import NullProvisionLog, ProvisionLog, ProvisionerError
 from attack_range.domain.entities.server import AnsibleStep, Server
@@ -33,6 +38,7 @@ from attack_range_infrastructure.terraform.wireguard import (
     client_config_with_endpoint,
     listen_port,
     load_gateway,
+    next_peer_address,
     prepare_ansible,
 )
 
@@ -42,6 +48,8 @@ ATTEMPTS = 3
 SSH_WAIT = 300
 RETRY_PAUSE = 10
 SSH_OPTIONS = "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"
+OUTPUTS_DIR = "outputs"
+"""Folder under `ansible/` where each server's published `ar_outputs` are stored."""
 BUNDLED_ROLES = Path(__file__).resolve().parent / "config" / "roles"
 # Homebrew installs GNU tar as gtar. Ansible unarchive rejects macOS BSD tar.
 _GNU_TAR_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
@@ -63,14 +71,78 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         self._gnu_tar_dir: str | None = None
 
     def provision_gateway(self, cyber_range: CyberRange, public_ip: str) -> GatewayConfig:
+        """Deploy the gateway with every stored peer, so a new gateway keeps its shares."""
+        range_id = self._range_id(cyber_range)
+        config = self._deploy_gateway(cyber_range, public_ip, self._load_peers(range_id))
+        path = self.home.wireguard_config(range_id)
+        _write_private(path, config)
+        return GatewayConfig(text=config, path=path)
+
+    def peers(self, range_id: UUID) -> list[SharedPeer]:
+        return [
+            dataclasses.replace(peer, config_path=self.home.wireguard_peer_config(range_id, peer.name))
+            for peer in self._load_peers(range_id)
+        ]
+
+    def add_peer(self, cyber_range: CyberRange, public_ip: str, request: PeerRequest) -> SharedPeer:
+        """Give the gateway one more client, then keep its configuration for the person it is for.
+
+        The peer list is written only after the gateway accepted it, so a failed run leaves no share behind.
+        """
+        range_id = self._range_id(cyber_range)
+        current = self._load_peers(range_id)
+        if any(peer.name == request.name for peer in current):
+            raise ProvisionerError(f"range is already shared with '{request.name}'")
+        try:
+            address = next_peer_address(
+                cyber_range.network.spec.address_space.cidr, [peer.address for peer in current]
+            )
+        except WireGuardError as error:
+            raise ProvisionerError(str(error)) from error
+        peer = SharedPeer(
+            name=request.name,
+            address=address,
+            source=request.source,
+            added_source=request.added_source,
+            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        peers = [*current, peer]
+        self._deploy_gateway(cyber_range, public_ip, peers)
+        fetched = self.home.wireguard_config(range_id).parent / "client_configs" / f"{peer.name}.conf"
+        config = self._client_config(fetched, public_ip, cyber_range)
+        path = self.home.wireguard_peer_config(range_id, peer.name)
+        _write_private(path, config)
+        self._save_peers(range_id, peers)
+        return dataclasses.replace(peer, config_path=path)
+
+    def remove_peer(self, cyber_range: CyberRange, public_ip: str, name: str) -> None:
+        """Take the peer off the gateway and delete its keys there and its configuration here."""
+        range_id = self._range_id(cyber_range)
+        current = self._load_peers(range_id)
+        if not any(peer.name == name for peer in current):
+            raise ProvisionerError(f"range is not shared with '{name}'")
+        remaining = [peer for peer in current if peer.name != name]
+        self._deploy_gateway(cyber_range, public_ip, remaining, revoked=(name,))
+        self._save_peers(range_id, remaining)
+        directory = self.home.wireguard_config(range_id).parent
+        for stale in (self.home.wireguard_peer_config(range_id, name), directory / "client_configs" / f"{name}.conf"):
+            stale.unlink(missing_ok=True)
+
+    def _deploy_gateway(
+        self,
+        cyber_range: CyberRange,
+        public_ip: str,
+        peers: list[SharedPeer],
+        revoked: tuple[str, ...] = (),
+    ) -> str:
+        """Run the gateway role for the operator and `peers`. Returns the operator's client configuration."""
+        range_id = self._range_id(cyber_range)
         key = self._key(cyber_range)
-        if cyber_range.id is None:
-            raise ProvisionerError(f"cyber range '{cyber_range.name}' has no id")
         try:
             server = load_gateway(cyber_range.provider)[0]
         except WireGuardError as error:
             raise ProvisionerError(str(error)) from error
-        directory = self.home.wireguard_config(cyber_range.id).parent
+        directory = self.home.wireguard_config(range_id).parent
         try:
             prepare_ansible(
                 directory,
@@ -81,24 +153,62 @@ class AnsibleGuestProvisioner(GuestProvisioner):
                 address_space=cyber_range.network.spec.address_space.cidr,
                 endpoint=public_ip,
                 provider=cyber_range.provider,
+                peers=[(peer.name, peer.address) for peer in peers],
+                revoked=revoked,
             )
         except WireGuardError as error:
             raise ProvisionerError(str(error)) from error
         self._ansible(directory, "deploy", retry=True)
         self._ansible(directory, "get_config", retry=False)
-        fetched = directory / "client_configs" / f"{CLIENT_NAME}.conf"
+        return self._client_config(directory / "client_configs" / f"{CLIENT_NAME}.conf", public_ip, cyber_range)
+
+    def _client_config(self, fetched: Path, public_ip: str, cyber_range: CyberRange) -> str:
         if not fetched.is_file():
             raise ProvisionerError(f"wireguard client config was not fetched to {fetched}")
         try:
-            config = client_config_with_endpoint(fetched.read_text(), public_ip, listen_port(server))
+            server = load_gateway(cyber_range.provider)[0]
+            return client_config_with_endpoint(fetched.read_text(), public_ip, listen_port(server))
         except WireGuardError as error:
             raise ProvisionerError(str(error)) from error
-        path = self.home.wireguard_config(cyber_range.id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.parent.chmod(0o700)
-        path.write_text(config)
-        path.chmod(0o600)
-        return GatewayConfig(text=config, path=path)
+
+    def _load_peers(self, range_id: UUID) -> list[SharedPeer]:
+        path = self.home.wireguard_peers_file(range_id)
+        if not path.is_file():
+            return []
+        try:
+            entries = yaml.safe_load(path.read_text()) or []
+            return [
+                SharedPeer(
+                    name=str(entry["name"]),
+                    address=str(entry["address"]),
+                    source=str(entry["source"]),
+                    added_source=bool(entry.get("added_source", False)),
+                    created_at=str(entry.get("created_at", "")),
+                )
+                for entry in entries
+            ]
+        except (yaml.YAMLError, KeyError, TypeError) as error:
+            raise ProvisionerError(f"cannot read the shared peers in {path}: {error}") from error
+
+    def _save_peers(self, range_id: UUID, peers: list[SharedPeer]) -> None:
+        path = self.home.wireguard_peers_file(range_id)
+        entries = [
+            {
+                "name": peer.name,
+                "address": peer.address,
+                "source": peer.source,
+                "added_source": peer.added_source,
+                "created_at": peer.created_at,
+            }
+            for peer in peers
+        ]
+        _write_private(path, yaml.safe_dump(entries, sort_keys=False))
+
+    @staticmethod
+    def _range_id(cyber_range: CyberRange) -> UUID:
+        if cyber_range.id is None:
+            raise ProvisionerError(f"cyber range '{cyber_range.name}' has no id")
+        return cyber_range.id
 
     def existing_gateway(self, cyber_range: CyberRange) -> GatewayConfig | None:
         """The client configuration written by an earlier build, when it is still on disk."""
@@ -132,6 +242,10 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         if _stages_archives_on_controller(servers):
             self._require_gnu_tar()
         steps = _role_steps(servers)
+        outputs = directory / OUTPUTS_DIR
+        outputs.mkdir(exist_ok=True)
+        for server in servers:
+            (outputs / f"{server.metadata.name}.json").unlink(missing_ok=True)
         _write_server_play(directory, servers, addresses, key)
         collections = _collections(servers)
         if collections:
@@ -153,6 +267,25 @@ class AnsibleGuestProvisioner(GuestProvisioner):
             )
             return
         self._provision_together(directory, names, after)
+
+    def server_outputs(self, cyber_range: CyberRange) -> dict[str, dict[str, Any]]:
+        """Read `ansible/outputs/<server>.json`, written by the play of each server that lists outputs."""
+        if cyber_range.id is None:
+            return {}
+        directory = self.home.range_dir(cyber_range.id) / "ansible" / OUTPUTS_DIR
+        found: dict[str, dict[str, Any]] = {}
+        for server in cyber_range.servers:
+            path = directory / f"{server.metadata.name}.json"
+            if not path.is_file():
+                continue
+            try:
+                data = json.loads(path.read_text())
+            except json.JSONDecodeError as error:
+                raise ProvisionerError(f"server '{server.metadata.name}' outputs are not JSON: {error}") from error
+            if not isinstance(data, dict):
+                raise ProvisionerError(f"server '{server.metadata.name}' ar_outputs is not a mapping")
+            found[server.metadata.name] = data
+        return found
 
     def _require_gnu_tar(self) -> None:
         """Ansible unpacks Splunk app archives on the controller, which needs GNU tar.
@@ -335,6 +468,14 @@ class AnsibleGuestProvisioner(GuestProvisioner):
             return stream_command(command, directory, sink, environment)
         except FileNotFoundError as error:
             raise ProvisionerError(f"{command[0]} is required to provision guests") from error
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write a file that holds WireGuard keys: only the owner may read it or its folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.chmod(0o700)
+    path.write_text(text)
+    path.chmod(0o600)
 
 
 class _PrefixedLog(ProvisionLog):
@@ -522,6 +663,20 @@ def _collections(servers: list[Server]) -> list[str]:
     return names
 
 
+def _store_outputs_task(directory: Path, name: str) -> dict[str, object]:
+    """Copy the `ar_outputs` fact the roles set to `outputs/<server>.json` on the controller."""
+    return {
+        "name": "Store attack range outputs",
+        "ansible.builtin.copy": {
+            "content": "{{ ar_outputs | default({}) | to_json }}",
+            "dest": str(directory / OUTPUTS_DIR / f"{name}.json"),
+            "mode": "0600",
+        },
+        "delegate_to": "localhost",
+        "become": False,
+    }
+
+
 def _write_server_play(directory: Path, servers: list[Server], addresses: dict[str, str], key: Path) -> None:
     hosts: dict[str, dict[str, object]] = {}
     children: dict[str, dict[str, dict[str, object]]] = {}
@@ -556,6 +711,8 @@ def _write_server_play(directory: Path, servers: list[Server], addresses: dict[s
             roles.append(role)
         hosts[server.metadata.name] = host
         play: dict[str, object] = {"hosts": server.metadata.name, "roles": roles}
+        if any(step.outputs for step in server.spec.provisioning if isinstance(step, AnsibleStep)):
+            play["post_tasks"] = [_store_outputs_task(directory, server.metadata.name)]
         if local:
             play["connection"] = "local"
             play["gather_facts"] = False

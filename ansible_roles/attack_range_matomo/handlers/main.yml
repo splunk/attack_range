@@ -1,0 +1,9 @@
+- name: Reload nginx
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded
+
+- name: Restart php-fpm
+  ansible.builtin.service:
+    name: "php{{ matomo_php_version }}-fpm"
+    state: restarted

@@ -30,6 +30,12 @@ spec:
         ar_cisco_fmc_syslog_tag: FMC-AUDIT-LOG
         ar_cisco_fmc_splunk_port: 1514
         ar_cisco_fmc_splunk_tag: FMCEVENTS
+  services:
+    - name: Firewall Management Center
+      scheme: https
+      username: admin
+      password: $PASSWORD$
+
   interfaces:
     - name: mgmt
       segment: mgmt

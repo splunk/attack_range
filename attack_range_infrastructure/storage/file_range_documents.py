@@ -17,6 +17,8 @@ from .file_cyber_range_repository import (
     USER_DATA_DIR,
     FileCyberRangeRepository,
     bootstrap_names,
+    content_dir,
+    content_sources,
     document_files,
     user_data_dir,
 )
@@ -41,6 +43,21 @@ class FileRangeDocuments(RangeDocuments):
             if path.is_file():
                 (target / USER_DATA_DIR).mkdir(exist_ok=True)
                 shutil.copy2(path, target / USER_DATA_DIR / name)
+        self._copy_content(source, target)
+
+    def import_content(self, range_id: UUID, source: Path) -> None:
+        """Copy the content folders the documents at `source` name, replacing older copies."""
+        self._copy_content(source, self._documents(range_id))
+
+    def _copy_content(self, source: Path, target: Path) -> None:
+        for path in content_sources(self._repository.documents(source)):
+            origin = content_dir(source) / path
+            if not origin.is_dir():
+                continue
+            destination = content_dir(target) / path
+            if destination.exists():
+                shutil.rmtree(destination)
+            shutil.copytree(origin, destination)
 
     def read(self, range_id: UUID) -> tuple[list[Document], dict[str, str]]:
         directory = self._documents(range_id)
@@ -106,5 +123,7 @@ def _filename(document: Document) -> str:
         "NetworkBinding": "network-binding",
         "Server": "server",
         "ServerBinding": "server-binding",
+        "ManagedService": "managed-service",
+        "ManagedServiceBinding": "managed-service-binding",
     }[document.kind]
     return f"{document.metadata.name}.{kind}.yaml"

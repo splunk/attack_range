@@ -4,7 +4,7 @@ import dataclasses
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Callable, Literal, Optional, Sequence
 from uuid import UUID
 
 from attr import define, field
@@ -15,6 +15,7 @@ from attack_range.application.operator import NullOperator, Operator
 from attack_range.application.overrides import DeployOverrides, override_documents, provider_location
 from attack_range.application.provisioner import Provisioner, ProvisionerError
 from attack_range.application.range_documents import RangeDocuments
+from attack_range.application.service_deployer import NullServiceDeployer, ServiceDeployer
 from attack_range.application.range_store import RangeNotFound, RangeStore
 from attack_range.application.repository import CyberRangeRepository
 from attack_range.domain.entities.range_record import RangeRecord
@@ -29,6 +30,7 @@ from .provision import (
     interruption_message,
     record_failure,
 )
+from .deploy_services import deploy_services
 from .provision_guests import provision_guests
 
 _UPDATABLE = frozenset({RangeState.CREATED, RangeState.BUILT, RangeState.BUILD_FAILED})
@@ -40,8 +42,8 @@ class UpdateInputDto:
 
     `location` merges those documents in. With `mode` `change`, every document in that
     path must already be in the range. `files` removes those config files, named as
-    `get` lists them. `sets` apply only when adding: each one replaces a field on the
-    merged documents.
+    `get` lists them. `sets` replace fields on the merged documents. A `change` with
+    `sets` needs no `location`: it edits the documents already in the range.
     """
 
     range_id: UUID
@@ -49,6 +51,16 @@ class UpdateInputDto:
     files: tuple[str, ...] = ()
     mode: Literal["add", "change"] = "add"
     sets: tuple = ()
+
+
+@dataclass(frozen=True)
+class PreparedUpdate:
+    """An update whose documents are stored and whose range is already building."""
+
+    input_dto: UpdateInputDto
+    record: RangeRecord
+    cyber_range: CyberRange
+    changes: tuple[ConfigChange, ...]
 
 
 @define
@@ -67,32 +79,45 @@ class Update:
     _provisioner: Provisioner
     _guests: GuestProvisioner = field(factory=NullGuestProvisioner)
     _operator: Operator = field(factory=NullOperator)
+    _services: ServiceDeployer = field(factory=NullServiceDeployer)
 
     def execute(self, input_dto: UpdateInputDto) -> None:
+        """Update the range and wait until it is built or build_failed."""
+        prepared = self.begin(input_dto)
+        if prepared is not None:
+            self.finish(prepared)
+
+    def begin(self, input_dto: UpdateInputDto) -> Optional[PreparedUpdate]:
+        """Store the changed documents and mark the range building.
+
+        A refusal, or a range whose documents did not change, is presented and returns None.
+        """
         try:
             record = self._store.get(input_dto.range_id)
         except RangeNotFound as error:
             self._present(input_dto, success=False, error=str(error))
-            return
+            return None
         if record.state not in _UPDATABLE:
             self._present(
                 input_dto, record, success=False,
                 error=f"range {record.id} is {record.state} and cannot be updated",
             )
-            return
+            return None
 
         try:
             existing, existing_files = self._documents.read(record.id)
             if input_dto.files:
                 merged, files, changes = self._remove(record, existing, existing_files, input_dto.files)
             else:
-                if input_dto.location is None:
+                if input_dto.location is None and not (input_dto.mode == "change" and input_dto.sets):
                     raise CyberRangeError(f"update {input_dto.mode} needs a path")
-                incoming, incoming_files = self._repository.read(input_dto.location)
+                incoming, incoming_files = (
+                    self._repository.read(input_dto.location) if input_dto.location is not None else ([], {})
+                )
                 if input_dto.mode == "change":
                     _require_existing(existing, incoming)
                 merged = merge(existing, incoming)
-                if input_dto.mode == "add":
+                if input_dto.sets:
                     merged = override_documents(
                         merged, record.provider, DeployOverrides(sets=input_dto.sets)
                     )
@@ -101,33 +126,51 @@ class Update:
                 files = {**existing_files, **incoming_files}
         except (CyberRangeError, OSError, ValueError) as error:
             self._present(input_dto, record, success=False, error=str(error))
-            return
+            return None
         if not changes:
             self._present(input_dto, record, success=True, changes=())
-            return
+            return None
 
         try:
             assemble_cyber_range(merged, record.provider, files)
         except CyberRangeError as error:
             self._present(input_dto, record, success=False, error=str(error), changes=tuple(changes))
-            return
+            return None
 
         try:
+            if input_dto.location is not None and not input_dto.files:
+                self._documents.import_content(record.id, input_dto.location)
             self._documents.replace(record.id, merged, files)
             cyber_range = self._documents.load(record.id, record.provider)
         except (CyberRangeError, OSError, ValueError) as error:
             self._present(input_dto, record, success=False, error=str(error), changes=tuple(changes))
-            return
+            return None
         cyber_range = dataclasses.replace(
             cyber_range, local_state=record.local_state, user_name=record.user_name
         )
 
-        if input_dto.mode == "add" and input_dto.sets:
+        if input_dto.sets:
             location = provider_location(merged, record.provider)
             if location is not None:
                 record = record.model_copy(update={"location": location})
         record = record.transition(RangeState.BUILDING)
         self._store.update(record)
+        return PreparedUpdate(input_dto, record, cyber_range, tuple(changes))
+
+    def finish(
+        self,
+        prepared: PreparedUpdate,
+        after: Optional[Callable[[CyberRange, dict[str, Any]], None]] = None,
+    ) -> None:
+        """Apply the stored documents. The record is already building.
+
+        `after` runs once the guests are provisioned, before the range is built again. It gets
+        the range and its new outputs. A ProvisionerError from it fails the update.
+        """
+        input_dto = prepared.input_dto
+        record = prepared.record
+        cyber_range = prepared.cyber_range
+        changes = prepared.changes
         try:
             result = self._provisioner.apply(cyber_range)
         except ProvisionerError as error:
@@ -153,6 +196,9 @@ class Update:
                     reuse_vpn=True,
                     servers=servers_to_provision(changes, cyber_range),
                 )
+                deploy_services(cyber_range, outputs, self._services)
+                if after is not None:
+                    after(cyber_range, outputs)
             except ProvisionerError as error:
                 self._present(
                     input_dto,
@@ -254,12 +300,19 @@ def servers_to_provision(changes: Sequence[ConfigChange], cyber_range: CyberRang
         if change.action == "removed":
             continue
         if change.kind == "Server":
+            if change.parameters and all(_display_only(path) for path in change.parameters):
+                continue
             names.add(change.name)
         elif change.kind == "ServerBinding":
             server = binding_servers.get(change.name)
             if server is not None:
                 names.add(server)
     return names
+
+
+def _display_only(path: str) -> bool:
+    """Server parameters the console shows but no guest provisioning uses."""
+    return path == "spec.services" or path.startswith(("spec.services.", "spec.services["))
 
 
 def _require_existing(existing: Sequence[Document], incoming: Sequence[Document]) -> None:

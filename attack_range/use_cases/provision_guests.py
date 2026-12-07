@@ -11,6 +11,7 @@ from attack_range.application.cyber_range import CyberRange
 from attack_range.application.guest_provisioner import GuestProvisioner
 from attack_range.application.operator import Operator
 from attack_range.application.provisioner import ProvisionerError
+from attack_range.application.references import PROVISIONING_OUTPUTS, resolve_server_references
 
 
 class WaitingForVpn(Exception):
@@ -50,8 +51,17 @@ def provision_guests(
             stored["wireguard"] = {**stored["wireguard"], "client_config": str(gateway.path)}
             if operator.connect_vpn(gateway.text) is False:
                 raise WaitingForVpn(stored)
+    elif public_ip is not None:
+        # Terraform outputs replace the stored ones. Keep pointing at the client file the gateway already wrote.
+        existing = guests.existing_gateway(cyber_range)
+        if existing is not None:
+            stored["wireguard"] = {**stored["wireguard"], "client_config": str(existing.path)}
     if addresses:
-        guests.provision_servers(cyber_range, addresses)
+        guests.provision_servers(resolve_server_references(cyber_range, stored), addresses)
+    # Servers that were not provisioned this time keep the outputs their last run published.
+    published = guests.server_outputs(cyber_range)
+    if published:
+        stored[PROVISIONING_OUTPUTS] = published
     return stored
 
 

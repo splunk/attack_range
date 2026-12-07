@@ -1,0 +1,14 @@
+galaxy_info:
+  author: p4t12ick
+  description: Install and configure Matomo Analytics behind nginx with a Let's Encrypt certificate.
+  company: Splunk
+
+  license: Apache License 2.0
+
+  min_ansible_version: "2.10"
+
+  galaxy_tags:
+    - matomo
+    - analytics
+
+dependencies: []

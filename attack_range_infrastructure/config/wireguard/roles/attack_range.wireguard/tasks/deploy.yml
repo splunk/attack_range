@@ -37,6 +37,15 @@
     group: root
     mode: "0700"
 
+# A revoked peer loses its keys. Sharing again under the same name then gets a new key
+# pair, so a configuration handed out before stops working for good.
+- name: Delete the keys and configuration of revoked clients
+  ansible.builtin.file:
+    path: "{{ vpn_clients_dir }}/{{ item[0] }}{{ item[1] }}"
+    state: absent
+  loop: "{{ vpn_revoked_clients | product(['_private.key', '_public.key', '.conf']) | list }}"
+  when: item[0] not in (vpn_clients | map(attribute='name') | list)
+
 - name: Generate the server keys
   ansible.builtin.shell: |
     wg genkey | tee {{ vpn_clients_dir }}/server_private.key | wg pubkey | tee {{ vpn_clients_dir }}/server_public.key
@@ -124,3 +133,4 @@
     enabled: true
     state: started
     daemon_reload: true
+

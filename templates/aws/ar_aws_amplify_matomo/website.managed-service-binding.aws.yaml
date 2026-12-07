@@ -1,0 +1,12 @@
+apiVersion: v0.1
+kind: ManagedServiceBinding
+metadata:
+  name: website-aws
+spec:
+  service: website
+  provider: aws
+  location: eu-west-2
+  realize: amplify-app
+  amplify:
+    branch: main
+    stage: PRODUCTION

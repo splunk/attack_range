@@ -1,0 +1,18 @@
+- name: Look up the id of the tracked site
+  become: true
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - -N
+      - -B
+      - -e
+      - "SELECT idsite FROM `{{ matomo_db_name }}`.`{{ matomo_db_prefix }}site` ORDER BY idsite LIMIT 1"
+  register: matomo_site_id
+  changed_when: false
+  failed_when: matomo_site_id.rc != 0 or not (matomo_site_id.stdout | trim)
+
+- name: Publish the Matomo address and site id
+  ansible.builtin.set_fact:
+    ar_outputs:
+      site_id: "{{ matomo_site_id.stdout | trim | int }}"
+      url: "{{ 'https' if matomo_letsencrypt | bool else 'http' }}://{{ matomo_domain }}/"
