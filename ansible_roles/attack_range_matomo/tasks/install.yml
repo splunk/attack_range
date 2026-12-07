@@ -1,29 +1,60 @@
-- name: Write the install file
+# A config.ini.php without tables is a stub from an earlier, unfinished run. matomo:install
+# would read it instead of the options below.
+- name: Remove a config left by an unfinished install
   become: true
-  no_log: true
-  ansible.builtin.template:
-    src: install.json.j2
-    dest: "{{ matomo_root }}/tmp-install.json"
-    owner: www-data
-    group: www-data
-    mode: "0600"
+  ansible.builtin.file:
+    path: "{{ matomo_root }}/config/config.ini.php"
+    state: absent
+  when: not matomo_installed
 
-# matomo:install wipes an existing installation, so it only runs once.
+# --force skips the confirmation prompt. Without it the command answers "no" and exits 0.
 - name: Install Matomo
+  when: not matomo_installed
+  block:
+    - name: Run matomo:install
+      become: true
+      become_user: www-data
+      no_log: true
+      ansible.builtin.command:
+        argv:
+          - php
+          - "{{ matomo_root }}/console"
+          - matomo:install
+          - --force
+          - --do-not-drop-db
+          - "--db-host=127.0.0.1"
+          - "--db-username={{ matomo_db_user }}"
+          - "--db-pass={{ matomo_db_password }}"
+          - "--db-name={{ matomo_db_name }}"
+          - "--db-prefix={{ matomo_db_prefix }}"
+          - "--first-user={{ matomo_admin_user }}"
+          - "--first-user-email={{ matomo_admin_email }}"
+          - "--first-user-pass={{ matomo_admin_password }}"
+          - "--first-site-name={{ matomo_site_name }}"
+          - "--first-site-url={{ matomo_site_url }}"
+        chdir: "{{ matomo_root }}"
+      environment:
+        HOME: /tmp
+      register: matomo_install
+      failed_when: matomo_install.rc != 0 or 'We are done' not in matomo_install.stdout
+  rescue:
+    - name: Show why the install failed
+      ansible.builtin.fail:
+        msg: >-
+          matomo:install failed (rc {{ matomo_install.rc | default('?') }}):
+          {{ ((matomo_install.stdout | default('')) ~ (matomo_install.stderr | default('')))
+             | replace(matomo_admin_password, '***') | replace(matomo_db_password, '***') }}
+
+- name: Trust the public host name
   become: true
   become_user: www-data
   ansible.builtin.command:
     argv:
       - php
       - "{{ matomo_root }}/console"
-      - matomo:install
-      - "--install-file={{ matomo_root }}/tmp-install.json"
-      - --do-not-drop-db
+      - config:set
+      - "General.trusted_hosts[]=\"{{ matomo_domain }}\""
     chdir: "{{ matomo_root }}"
-    creates: "{{ matomo_root }}/config/config.ini.php"
-
-- name: Remove the install file
-  become: true
-  ansible.builtin.file:
-    path: "{{ matomo_root }}/tmp-install.json"
-    state: absent
+  environment:
+    HOME: /tmp
+  when: not matomo_installed

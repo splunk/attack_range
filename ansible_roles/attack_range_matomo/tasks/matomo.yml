@@ -1,18 +1,70 @@
-- name: Download Matomo
+- name: Check whether Matomo is already installed
   become: true
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - -N
+      - -B
+      - -e
+      - "SHOW TABLES FROM `{{ matomo_db_name }}` LIKE '{{ matomo_db_prefix }}site'"
+  register: matomo_site_table
+  changed_when: false
+
+- name: Read the unpacked Matomo version
+  ansible.builtin.command:
+    argv: [grep, -oP, "VERSION = '\\K[^']+", "{{ matomo_root }}/core/Version.php"]
+  register: matomo_unpacked
+  changed_when: false
+  failed_when: false
+
+- name: Remember the install state
+  ansible.builtin.set_fact:
+    matomo_installed: "{{ matomo_site_table.stdout | trim | length > 0 }}"
+
+# A failed earlier run can leave another release, or an uninstalled stub config, behind.
+- name: Remove an uninstalled Matomo of another release
+  become: true
+  ansible.builtin.file:
+    path: "{{ matomo_root }}"
+    state: absent
+  when:
+    - not matomo_installed
+    - matomo_unpacked.rc == 0
+    - matomo_unpacked.stdout | trim != matomo_version
+
+- name: Download Matomo on the controller
+  delegate_to: localhost
+  run_once: true
+  become: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   ansible.builtin.get_url:
     url: "https://builds.matomo.org/matomo-{{ matomo_version }}.zip"
-    dest: /tmp/matomo.zip
+    dest: "{{ playbook_dir }}/matomo-{{ matomo_version }}.zip"
+    mode: "0644"
+
+- name: Copy Matomo to the guest
+  become: true
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/matomo-{{ matomo_version }}.zip"
+    dest: "/tmp/matomo-{{ matomo_version }}.zip"
     mode: "0644"
 
 - name: Unpack Matomo
   become: true
   ansible.builtin.unarchive:
-    src: /tmp/matomo.zip
+    src: "/tmp/matomo-{{ matomo_version }}.zip"
     dest: "{{ matomo_root | dirname }}"
     remote_src: true
     creates: "{{ matomo_root }}/index.php"
 
+- name: Check for the ExtraTools plugin
+  ansible.builtin.stat:
+    path: "{{ matomo_root }}/plugins/ExtraTools/plugin.json"
+  register: matomo_extratools
+
+# Cloned once. The tree is owned by www-data afterwards, and git refuses to update a
+# repository owned by another user.
 - name: Install the ExtraTools plugin
   become: true
   ansible.builtin.git:
@@ -20,7 +72,7 @@
     version: "{{ matomo_extratools_version }}"
     dest: "{{ matomo_root }}/plugins/ExtraTools"
     depth: 1
-    force: true
+  when: not matomo_extratools.stat.exists
 
 - name: Load ExtraTools console commands before Matomo is installed
   become: true

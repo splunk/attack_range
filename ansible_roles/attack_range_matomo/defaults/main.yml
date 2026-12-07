@@ -10,8 +10,10 @@ matomo_admin_user: admin
 matomo_admin_password: ""
 matomo_admin_email: admin@example.com
 
-# "latest", or a release such as "5.4.0". ExtraTools (used for the headless install) needs Matomo 5.
-matomo_version: latest
+# Matomo release. ExtraTools, which runs the headless install, supports Matomo >=5.14.1,<6.
+# The zip is downloaded on the Ansible controller and copied to the guest, because
+# builds.matomo.org (CloudFront) blocks downloads from many cloud addresses.
+matomo_version: "5.14.3"
 matomo_extratools_repository: https://github.com/Digitalist-Open-Cloud/Matomo-Plugin-ExtraTools.git
 matomo_extratools_version: 5.x-dev
 

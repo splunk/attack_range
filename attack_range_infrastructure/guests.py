@@ -674,6 +674,8 @@ def _store_outputs_task(directory: Path, name: str) -> dict[str, object]:
         },
         "delegate_to": "localhost",
         "become": False,
+        # A delegated task keeps the guest's interpreter unless it is set again.
+        "vars": {"ansible_python_interpreter": "{{ ansible_playbook_python }}"},
     }
 
 
