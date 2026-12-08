@@ -108,8 +108,16 @@
   when:
     - item.zone_id | length > 0
     - ar_cisco_fmc_phys_zone_items | selectattr('name', 'equalto', item.name) | list | length > 0
+    - >-
+      not (
+        (ar_cisco_fmc_iface_current.securityZone.id | default('')) == item.zone_id
+        and (ar_cisco_fmc_iface_current.ifname | default('')) == item.ifname
+        and (ar_cisco_fmc_iface_current.enabled | default(false) | bool)
+        and (ar_cisco_fmc_iface_current.ipv4.static.address | default('')) == item.ip
+      )
   vars:
-    ar_cisco_fmc_iface_id: "{{ ar_cisco_fmc_phys_zone_items | selectattr('name', 'equalto', item.name) | map(attribute='id') | first }}"
+    ar_cisco_fmc_iface_current: "{{ ar_cisco_fmc_phys_zone_items | selectattr('name', 'equalto', item.name) | first }}"
+    ar_cisco_fmc_iface_id: "{{ ar_cisco_fmc_iface_current.id }}"
 
 - name: List intrusion policies
   ansible.builtin.uri:
@@ -188,7 +196,7 @@
 
 - name: List access rules
   ansible.builtin.uri:
-    url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/policy/accesspolicies/{{ ar_cisco_fmc_policy_id }}/accessrules?limit=1000"
+    url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/policy/accesspolicies/{{ ar_cisco_fmc_policy_id }}/accessrules?limit=1000&expanded=true"
     method: GET
     headers:
       X-auth-access-token: "{{ ar_cisco_fmc_token }}"
@@ -206,6 +214,29 @@
 - name: Resolve existing allow-inspect rule ID
   ansible.builtin.set_fact:
     ar_cisco_fmc_existing_rule_id: "{{ ar_cisco_fmc_rule_items | selectattr('name', 'equalto', ar_cisco_fmc_access_rule_name) | map(attribute='id') | list | first | default('') }}"
+    ar_cisco_fmc_existing_rule: "{{ ar_cisco_fmc_rule_items | selectattr('name', 'equalto', ar_cisco_fmc_access_rule_name) | list | first | default({}) }}"
+  when: ar_cisco_fmc_rules is not skipped
+
+# Compare the fields this role sets. A PUT of an unchanged rule still marks the
+# policy out of date and forces another deploy.
+- name: Check whether the existing allow-inspect rule already matches
+  ansible.builtin.set_fact:
+    ar_cisco_fmc_existing_rule_matches: >-
+      {{
+        ar_cisco_fmc_existing_rule | length > 0
+        and ar_cisco_fmc_access_rule_payload is defined
+        and (ar_cisco_fmc_existing_rule.action | default('')) == ar_cisco_fmc_access_rule_payload.action
+        and (ar_cisco_fmc_existing_rule.enabled | default(false) | bool)
+        and (ar_cisco_fmc_existing_rule.logBegin | default(false) | bool)
+        and (ar_cisco_fmc_existing_rule.logEnd | default(false) | bool)
+        and (ar_cisco_fmc_existing_rule.sendEventsToFMC | default(false) | bool)
+        and (ar_cisco_fmc_existing_rule.ipsPolicy.id | default('')) == ar_cisco_fmc_access_rule_payload.ipsPolicy.id
+        and (ar_cisco_fmc_existing_rule.variableSet.id | default('')) == (ar_cisco_fmc_access_rule_payload.variableSet.id | default(ar_cisco_fmc_existing_rule.variableSet.id | default('')))
+        and (ar_cisco_fmc_existing_rule.sourceZones.objects | default([]) | map(attribute='id') | sort)
+            == (ar_cisco_fmc_access_rule_payload.sourceZones.objects | map(attribute='id') | sort)
+        and (ar_cisco_fmc_existing_rule.destinationZones.objects | default([]) | map(attribute='id') | sort)
+            == (ar_cisco_fmc_access_rule_payload.destinationZones.objects | map(attribute='id') | sort)
+      }}
   when: ar_cisco_fmc_rules is not skipped
 
 - name: Allow and log inspected traffic
@@ -248,6 +279,7 @@
     - ar_cisco_fmc_rules is not skipped
     - ar_cisco_fmc_existing_rule_id | default('') | length > 0
     - ar_cisco_fmc_access_rule_payload is defined
+    - not (ar_cisco_fmc_existing_rule_matches | default(false) | bool)
 
 - name: List network objects
   ansible.builtin.uri:
@@ -383,5 +415,14 @@
   when:
     - ar_cisco_fmc_outside_gw_id | default('') | length > 0
     - ar_cisco_fmc_net_id | length > 0
+    # Skip networks that already have a static route on the outside interface.
+    - >-
+      ar_cisco_fmc_net_id not in (
+        ar_cisco_fmc_route_items
+        | selectattr('interfaceName', 'defined')
+        | selectattr('interfaceName', 'equalto', ar_cisco_fmc_ftd_outside_ifname)
+        | map(attribute='selectedNetworks') | select('defined') | flatten
+        | map(attribute='id') | list
+      )
   vars:
     ar_cisco_fmc_net_id: "{{ ar_cisco_fmc_network_items | selectattr('name', 'equalto', item.name) | map(attribute='id') | list | first | default('') }}"

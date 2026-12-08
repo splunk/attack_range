@@ -1,0 +1,19 @@
+---
+
+# Handlers run in this order, so systemd sees new unit files before the restarts.
+- name: Reload systemd
+  become: true
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart guacd
+  become: true
+  ansible.builtin.systemd:
+    name: guacd
+    state: restarted
+
+- name: Restart tomcat
+  become: true
+  ansible.builtin.systemd:
+    name: tomcat.service
+    state: restarted

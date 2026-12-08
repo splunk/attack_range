@@ -1,39 +1,48 @@
 ---
 
-- name: Check for a pending reboot
-  veeamhub.veeam.pending_reboot_check:
-  register: _veeam_precheck
+- name: Check for an existing Veeam install
+  ansible.windows.win_service_info:
+    name: VeeamBackupSvc
+  register: _veeam_existing
 
-# veeam_vas refuses to install while a reboot is pending, e.g. after the domain join.
-- name: Reboot before the install
-  ansible.windows.win_reboot:
-    reboot_timeout: 1800
-  when: _veeam_precheck.pending_reboot | bool
+# Skip the ISO download and installer when Veeam is already installed.
+- name: Install Veeam Backup & Replication
+  when: not _veeam_existing.exists
+  block:
+    - name: Check for a pending reboot
+      veeamhub.veeam.pending_reboot_check:
+      register: _veeam_precheck
 
-- name: Install Veeam Backup & Replication Community Edition
-  ansible.builtin.include_role:
-    name: veeamhub.veeam.veeam_vas
-    tasks_from: vbr_install
-  vars:
-    version: "{{ ar_veeam_version }}"
-    iso_download: true
-    license: false
-    # Skip the hypervisor and cloud plug-ins; the lab only uses Veeam Agent for Windows.
-    vbr_entra_id_install: "0"
-    vbr_ahv_install: "0"
-    vbr_rhv_install: "0"
-    vbr_kvm_install: "0"
-    vbr_pve_install: "0"
-    vbr_aws_install: "0"
-    vbr_azure_install: "0"
-    vbr_gcp_install: "0"
-    vbr_kasten_install: "0"
-    vbr_check_updates: "0"
+    # veeam_vas refuses to install while a reboot is pending, e.g. after the domain join.
+    - name: Reboot before the install
+      ansible.windows.win_reboot:
+        reboot_timeout: 1800
+      when: _veeam_precheck.pending_reboot | bool
 
-- name: Remove the Veeam ISO
-  ansible.windows.win_file:
-    path: 'C:\install\vbr.iso'
-    state: absent
+    - name: Install Veeam Backup & Replication Community Edition
+      ansible.builtin.include_role:
+        name: veeamhub.veeam.veeam_vas
+        tasks_from: vbr_install
+      vars:
+        version: "{{ ar_veeam_version }}"
+        iso_download: true
+        license: false
+        # Skip the hypervisor and cloud plug-ins; the lab only uses Veeam Agent for Windows.
+        vbr_entra_id_install: "0"
+        vbr_ahv_install: "0"
+        vbr_rhv_install: "0"
+        vbr_kvm_install: "0"
+        vbr_pve_install: "0"
+        vbr_aws_install: "0"
+        vbr_azure_install: "0"
+        vbr_gcp_install: "0"
+        vbr_kasten_install: "0"
+        vbr_check_updates: "0"
+
+    - name: Remove the Veeam ISO
+      ansible.windows.win_file:
+        path: 'C:\install\vbr.iso'
+        state: absent
 
 - name: Wait for the Veeam Backup Service
   ansible.windows.win_service:

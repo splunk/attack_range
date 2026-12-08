@@ -7,10 +7,6 @@
     sleep: 15
     msg: "FTD {{ ar_cisco_fmc_ftd_mgmt_ip }} did not become reachable on SSH"
 
-- name: Allow FTD to finish entering waiting-for-manager state
-  ansible.builtin.wait_for:
-    timeout: "{{ ar_cisco_fmc_ftd_ready_delay }}"
-
 - name: Refresh FMC API session after waiting for FTD
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_platform/v1/auth/generatetoken"
@@ -120,6 +116,12 @@
 - name: Normalize registered device list
   ansible.builtin.set_fact:
     ar_cisco_fmc_device_items: "{{ (ar_cisco_fmc_devices.json | dict2items | selectattr('key', 'equalto', 'items') | map(attribute='value') | list | first) | default([]) }}"
+
+# Only a device that is not registered yet needs the settle time.
+- name: Allow FTD to finish entering waiting-for-manager state
+  ansible.builtin.wait_for:
+    timeout: "{{ ar_cisco_fmc_ftd_ready_delay }}"
+  when: ar_cisco_fmc_device_items | selectattr('name', 'equalto', ar_cisco_fmc_ftd_name) | list | length == 0
 
 - name: Register FTD with FMC
   ansible.builtin.uri:

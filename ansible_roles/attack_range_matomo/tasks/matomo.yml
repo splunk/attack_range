@@ -43,12 +43,19 @@
     dest: "{{ playbook_dir }}/matomo-{{ matomo_version }}.zip"
     mode: "0644"
 
+- name: Check for unpacked Matomo files
+  ansible.builtin.stat:
+    path: "{{ matomo_root }}/index.php"
+  register: matomo_index
+
+# /tmp is emptied on reboot. Copy the zip only when it still has to be unpacked.
 - name: Copy Matomo to the guest
   become: true
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/matomo-{{ matomo_version }}.zip"
     dest: "/tmp/matomo-{{ matomo_version }}.zip"
     mode: "0644"
+  when: not matomo_index.stat.exists
 
 - name: Unpack Matomo
   become: true

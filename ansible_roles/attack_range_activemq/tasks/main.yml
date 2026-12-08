@@ -10,6 +10,8 @@
   ansible.windows.win_get_url:
     url: "{{ ar_activemq_java_url }}"
     dest: '{{ ar_activemq_download_dir }}\temurin17.msi'
+    # The URL always points at the newest build. Keep the installer already on disk.
+    force: false
   register: _java_download
   retries: 3
   delay: 30

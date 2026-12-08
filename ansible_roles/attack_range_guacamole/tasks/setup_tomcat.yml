@@ -16,24 +16,34 @@
     group: tomcat
     mode: '0755'
 
-- name: Download Apache Tomcat
-  get_url:
-    url: https://dlcdn.apache.org/tomcat/tomcat-9/v9.0.124/bin/apache-tomcat-9.0.124.tar.gz
-    dest: /tmp/apache-tomcat.tar.gz
-    timeout: 60
+- name: Check for an installed Tomcat
+  ansible.builtin.stat:
+    path: /opt/tomcat/tomcatapp/bin/catalina.sh
+  register: _tomcat_installed
 
-- name: Extract the tar file to the /opt/tomcat directory
-  ansible.builtin.unarchive:
-    src: /tmp/apache-tomcat.tar.gz
-    dest: /opt/tomcat/
-    remote_src: yes
-    creates: /opt/tomcat/apache-tomcat-9.0.124
+# The archive unpacks to apache-tomcat-<version>, which is then renamed to tomcatapp.
+# Skip all three steps once tomcatapp exists, so a rerun leaves no second copy behind.
+- name: Install Apache Tomcat
+  when: not _tomcat_installed.stat.exists
+  block:
+    - name: Download Apache Tomcat
+      get_url:
+        url: https://dlcdn.apache.org/tomcat/tomcat-9/v9.0.124/bin/apache-tomcat-9.0.124.tar.gz
+        dest: /tmp/apache-tomcat.tar.gz
+        timeout: 60
 
-- name: Move extracted Tomcat to tomcatapp
-  ansible.builtin.command:
-    cmd: mv /opt/tomcat/apache-tomcat-9.0.124 /opt/tomcat/tomcatapp
-  args:
-    creates: /opt/tomcat/tomcatapp
+    - name: Extract the tar file to the /opt/tomcat directory
+      ansible.builtin.unarchive:
+        src: /tmp/apache-tomcat.tar.gz
+        dest: /opt/tomcat/
+        remote_src: yes
+        creates: /opt/tomcat/apache-tomcat-9.0.124
+
+    - name: Move extracted Tomcat to tomcatapp
+      ansible.builtin.command:
+        cmd: mv /opt/tomcat/apache-tomcat-9.0.124 /opt/tomcat/tomcatapp
+      args:
+        creates: /opt/tomcat/tomcatapp
 
 - name: Give necessary permissions
   ansible.builtin.file:
@@ -55,20 +65,14 @@
   copy:
     src: tomcat.service
     dest: /etc/systemd/system/tomcat.service
+  notify:
+    - Reload systemd
+    - Restart tomcat
 
-- name: System daemon reload
-  become: true
-  systemd:
-    daemon_reload: yes
-
-- name: Enable tomcat
+- name: Enable and start tomcat
   become: true
   systemd:
     name: tomcat.service
     enabled: yes
-
-- name: Restart tomcat
-  become: true
-  systemd:
-    name: tomcat.service
-    state: restarted
+    state: started
+    daemon_reload: yes

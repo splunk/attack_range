@@ -1,53 +1,56 @@
 ---
 
-- name: Download Guacamole
-  get_url:
-    url: https://dlcdn.apache.org/guacamole/1.6.0/source/guacamole-server-1.6.0.tar.gz
-    dest: /tmp/guacamole-server-1.6.0.tar.gz
-    timeout: 60
+- name: Check for an installed guacd
+  ansible.builtin.stat:
+    path: /usr/local/sbin/guacd
+  register: _guacd_installed
 
-- name: Extract the source tarball after download
-  ansible.builtin.unarchive:
-    src: /tmp/guacamole-server-1.6.0.tar.gz
-    dest: /tmp/
-    remote_src: yes
-    creates: /tmp/guacamole-server-1.6.0
+# The source tree lives in /tmp, which is emptied on reboot.
+# Build only when guacd is missing, not every time the tree is gone.
+- name: Build and install Guacamole server
+  when: not _guacd_installed.stat.exists
+  block:
+    - name: Download Guacamole
+      get_url:
+        url: https://dlcdn.apache.org/guacamole/1.6.0/source/guacamole-server-1.6.0.tar.gz
+        dest: /tmp/guacamole-server-1.6.0.tar.gz
+        timeout: 60
 
-- name: Configure Guacamole
-  ansible.builtin.command:
-    cmd: ./configure --with-init-dir=/etc/init.d
-    chdir: /tmp/guacamole-server-1.6.0
-    creates: /tmp/guacamole-server-1.6.0/config.status
+    - name: Extract the source tarball after download
+      ansible.builtin.unarchive:
+        src: /tmp/guacamole-server-1.6.0.tar.gz
+        dest: /tmp/
+        remote_src: yes
+        creates: /tmp/guacamole-server-1.6.0
 
-- name: Build Guacamole
-  ansible.builtin.command:
-    cmd: make
-    chdir: /tmp/guacamole-server-1.6.0
-    creates: /tmp/guacamole-server-1.6.0/src/protocols/rdp/.libs/libguacrdp.so
+    - name: Configure Guacamole
+      ansible.builtin.command:
+        cmd: ./configure --with-init-dir=/etc/init.d
+        chdir: /tmp/guacamole-server-1.6.0
+        creates: /tmp/guacamole-server-1.6.0/config.status
 
-- name: Install Guacamole
-  ansible.builtin.command:
-    cmd: sudo make install
-    chdir: /tmp/guacamole-server-1.6.0
-    creates: /usr/local/sbin/guacd
+    - name: Build Guacamole
+      ansible.builtin.command:
+        cmd: make
+        chdir: /tmp/guacamole-server-1.6.0
+        creates: /tmp/guacamole-server-1.6.0/src/protocols/rdp/.libs/libguacrdp.so
 
-- name: Run ldconfig
-  ansible.builtin.command:
-    cmd: sudo ldconfig
+    - name: Install Guacamole
+      ansible.builtin.command:
+        cmd: sudo make install
+        chdir: /tmp/guacamole-server-1.6.0
+        creates: /usr/local/sbin/guacd
+      notify: Restart guacd
 
-- name: System daemon reload
-  become: true
-  systemd:
-    daemon_reload: yes
+    - name: Run ldconfig
+      ansible.builtin.command:
+        cmd: sudo ldconfig
 
-- name: Enable guacd
+# systemd generates the guacd unit from the init script that make install wrote.
+- name: Enable and start guacd
   become: true
   systemd:
     name: guacd
     enabled: yes
- 
-- name: Restart guacd
-  become: true
-  systemd:
-    name: guacd
-    state: restarted
+    state: started
+    daemon_reload: yes

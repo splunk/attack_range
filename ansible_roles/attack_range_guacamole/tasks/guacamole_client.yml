@@ -6,20 +6,30 @@
     path: /etc/guacamole
     state: directory
 
+- name: Check for the Guacamole web application
+  ansible.builtin.stat:
+    path: /etc/guacamole/guacamole.war
+  register: _guacamole_war
+
+# /tmp is emptied on reboot. Download only when the .war is not installed yet.
 - name: Download Guacamole Client
   get_url:
     url: https://dlcdn.apache.org/guacamole/1.6.0/binary/guacamole-1.6.0.war
     dest: /tmp/guacamole-1.6.0.war
     timeout: 60
+  when: not _guacamole_war.stat.exists
 
 - name: Move .war
   copy:
     remote_src: True
     src: /tmp/guacamole-1.6.0.war
     dest: /etc/guacamole/guacamole.war
+  when: not _guacamole_war.stat.exists
+  notify: Restart tomcat
 
 - name: Link guacamole.war to Tomcat webapps
   file:
     src: /etc/guacamole/guacamole.war
     dest: /opt/tomcat/tomcatapp/webapps/guacamole.war
     state: link
+  notify: Restart tomcat

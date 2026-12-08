@@ -22,11 +22,9 @@
 - include_tasks: collect_sysmon_logs.yml
 - include_tasks: collect_windows_event_logs.yml
 
-- name: Restart splunk
-  win_command: splunk.exe restart
-  args:
-    chdir: C:\Program Files\SplunkUniversalForwarder\bin\
-  changed_when: false
+# Restart the forwarder here, and only if one of its config files changed.
+- name: Apply Splunk configuration changes
+  meta: flush_handlers
 
 - name: Create ansible directories
   win_file:
@@ -40,6 +38,4 @@
 - include_tasks: windows-logging-registry.yml
 - include_tasks: install_atomic_red_team.yml
 
-- name: 'Reboot server'
-  win_reboot:
-  # win_reboot checks if reboot is pending, making this idempotent
+- include_tasks: reboot_if_pending.yml

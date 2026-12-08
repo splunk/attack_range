@@ -1,0 +1,6 @@
+---
+
+- name: Restart splunk
+  win_service:
+    name: SplunkForwarder
+    state: restarted

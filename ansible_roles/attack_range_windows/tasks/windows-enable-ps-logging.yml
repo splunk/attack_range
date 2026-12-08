@@ -15,7 +15,3 @@
     value: EnableScriptBlockInvocationLogging
     datatype: dword
     data: 1
-
-- name: restart machine
-  win_reboot:
-  # win_reboot checks if reboot is pending, making this idempotent

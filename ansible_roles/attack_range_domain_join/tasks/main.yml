@@ -4,24 +4,25 @@
   win_dns_client:
     adapter_names: "{{ ansible_interfaces.0.connection_name }}"
     ipv4_addresses: "{{ ar_domain_join_domain_controller_ip }}"
+  register: _domain_join_dns
 
 - name: reboot | Rebooting Server
   win_reboot:
+  when: _domain_join_dns is changed
 
-- name: Copy join domain script to host
-  win_copy:
-    src: "join_domain.ps1"
-    dest: 'C:\join_domain.ps1'
-
-- name: Run join domain
-  win_shell: powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\\join_domain.ps1" attackrange.local {{ ansible_user }}@attackrange.local {{ ar_domain_join_password }}
-  register: win_shell_output
+# The domain controller may still be provisioning, so keep retrying.
+# The module reports no change and does not reboot when the host is already a member.
+- name: Join the domain
+  microsoft.ad.membership:
+    dns_domain_name: attackrange.local
+    domain_admin_user: "{{ ansible_user }}@attackrange.local"
+    domain_admin_password: "{{ ar_domain_join_password }}"
+    state: domain
+    reboot: true
+  register: _domain_join
   retries: 20
   delay: 60
-  until: win_shell_output.stderr == ""
-
-- debug:
-    var: win_shell_output
+  until: _domain_join is succeeded
 
 - name: Disable Domain firewall
   win_firewall:
@@ -29,6 +30,3 @@
     profiles:
     - Domain
   tags: disable_firewall
-
-- name: reboot | Rebooting Server
-  win_reboot:

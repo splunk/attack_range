@@ -29,6 +29,12 @@
     ar_cisco_fmc_device_license_items: "{{ (ar_cisco_fmc_device_licenses.json | default({}) | dict2items | selectattr('key', 'equalto', 'items') | map(attribute='value') | list | first) | default([]) }}"
     ar_cisco_fmc_device_license_id: "{{ ar_cisco_fmc_device_id }}"
 
+- name: Find the current FTD device license
+  ansible.builtin.set_fact:
+    ar_cisco_fmc_device_license_current: "{{ ar_cisco_fmc_device_license_items | selectattr('id', 'defined') | selectattr('id', 'equalto', ar_cisco_fmc_device_id) | list | first | default({}) }}"
+
+# Skip the PUT when FMC already reports this tier and these licenses. Every PUT
+# marks the device out of date and forces another policy deploy.
 - name: Set FTD performance tier and feature licenses
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_platform/v1/license/devicelicenses/{{ ar_cisco_fmc_device_license_id }}"
@@ -46,7 +52,11 @@
     status_code: [200, 204, 400, 422]
     timeout: 60
   register: ar_cisco_fmc_license_put
-  when: ar_cisco_fmc_device_licenses.status | default(0) == 200
+  when:
+    - ar_cisco_fmc_device_licenses.status | default(0) == 200
+    - >-
+      (ar_cisco_fmc_device_license_current.performanceTier | default('')) != ar_cisco_fmc_ftd_performance_tier
+      or (ar_cisco_fmc_device_license_current.licenseTypes | default([]) | sort) != (ar_cisco_fmc_ftd_license_caps | sort)
 
 - name: Align FTD device record performance tier
   ansible.builtin.uri:
@@ -109,7 +119,13 @@
       - name: "{{ ar_cisco_fmc_ftd_inside_interface }}"
         ifname: "{{ ar_cisco_fmc_ftd_inside_ifname }}"
         ip: "{{ ar_cisco_fmc_ftd_inside_ip }}"
+    # FMC may report the netmask as a dotted mask or as a prefix length.
+    ar_cisco_fmc_ftd_interface_masks:
+      - "{{ ar_cisco_fmc_ftd_interface_netmask }}"
+      - "{{ ar_cisco_fmc_ftd_interface_netmask.split('.') | map('int') | map('extract', {255: 8, 254: 7, 252: 6, 248: 5, 240: 4, 224: 3, 192: 2, 128: 1, 0: 0}) | sum }}"
 
+# The PUT carries no security zone. Sending it again would clear the zone that
+# ftd_inspection.yml assigns, so skip interfaces that are already configured.
 - name: Name and enable FTD data interfaces
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/devices/devicerecords/{{ ar_cisco_fmc_device_id }}/physicalinterfaces/{{ ar_cisco_fmc_iface_id }}"
@@ -139,9 +155,18 @@
   delay: 10
   failed_when: ar_cisco_fmc_iface_put.status not in [200, 204]
   loop: "{{ ar_cisco_fmc_ftd_interfaces }}"
-  when: ar_cisco_fmc_phys_items | selectattr('name', 'equalto', item.name) | list | length > 0
+  when:
+    - ar_cisco_fmc_phys_items | selectattr('name', 'equalto', item.name) | list | length > 0
+    - >-
+      not (
+        (ar_cisco_fmc_iface_current.ifname | default('')) == item.ifname
+        and (ar_cisco_fmc_iface_current.enabled | default(false) | bool)
+        and (ar_cisco_fmc_iface_current.ipv4.static.address | default('')) == item.ip
+        and (ar_cisco_fmc_iface_current.ipv4.static.netmask | default('') | string) in ar_cisco_fmc_ftd_interface_masks
+      )
   vars:
-    ar_cisco_fmc_iface_id: "{{ ar_cisco_fmc_phys_items | selectattr('name', 'equalto', item.name) | map(attribute='id') | first }}"
+    ar_cisco_fmc_iface_current: "{{ ar_cisco_fmc_phys_items | selectattr('name', 'equalto', item.name) | first }}"
+    ar_cisco_fmc_iface_id: "{{ ar_cisco_fmc_iface_current.id }}"
 
 - name: List access policy logging settings
   ansible.builtin.uri:
@@ -161,6 +186,34 @@
     ar_cisco_fmc_logging_items: "{{ (ar_cisco_fmc_logging.json | default({}) | dict2items | selectattr('key', 'equalto', 'items') | map(attribute='value') | list | first) | default([]) }}"
   when: ar_cisco_fmc_logging is not skipped
 
+- name: List Splunk integration profiles before changing Splunk logging
+  ansible.builtin.uri:
+    url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/integration/splunk/profiles?limit=1000"
+    method: GET
+    headers:
+      X-auth-access-token: "{{ ar_cisco_fmc_token }}"
+    validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
+    status_code: [200, 404]
+    timeout: 30
+  register: ar_cisco_fmc_first_deploy_splunk_profiles
+  failed_when: false
+  when: ar_cisco_fmc_syslog_host | default('') | length > 0
+
+# splunk_profile.yml turns Splunk logging back on once the profile exists. When it
+# already exists, leave logging alone; turning it off and on again on every run
+# would leave the policy with a pending deploy.
+- name: Remember whether the Splunk profile already exists
+  ansible.builtin.set_fact:
+    ar_cisco_fmc_splunk_profile_exists: >-
+      {{
+        ar_cisco_fmc_first_deploy_splunk_profiles is not skipped
+        and ar_cisco_fmc_first_deploy_splunk_profiles.status | default(0) == 200
+        and (
+          (ar_cisco_fmc_first_deploy_splunk_profiles.json | default({}) | dict2items | selectattr('key', 'equalto', 'items') | map(attribute='value') | list | first) | default([])
+          | selectattr('name', 'equalto', ar_cisco_fmc_splunk_profile_name) | list | length > 0
+        )
+      }}
+
 - name: Disable Splunk logging until the Integrations/Splunk profile is created
   ansible.builtin.uri:
     url: "https://{{ ar_cisco_fmc_host }}:{{ ar_cisco_fmc_port }}/api/fmc_config/v1/domain/{{ ar_cisco_fmc_domain }}/policy/accesspolicies/{{ ar_cisco_fmc_policy_id }}/loggingsettings/{{ item.id }}"
@@ -178,3 +231,4 @@
     - ar_cisco_fmc_logging is not skipped
     - ar_cisco_fmc_logging.status | default(0) == 200
     - item.enableSplunk | default(false) | bool
+    - not (ar_cisco_fmc_splunk_profile_exists | bool)

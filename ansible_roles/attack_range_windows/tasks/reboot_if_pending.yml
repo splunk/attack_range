@@ -1,0 +1,16 @@
+---
+
+# win_reboot always reboots. Ask Windows whether a reboot is pending first, so
+# a run that changed nothing leaves the host up.
+- name: Check whether Windows has a reboot pending
+  win_shell: |
+    $pending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+      (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+      ($null -ne (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue))
+    if ($pending) { 'true' } else { 'false' }
+  register: _reboot_pending
+  changed_when: false
+
+- name: Reboot server
+  win_reboot:
+  when: _reboot_pending.stdout | trim == 'true'

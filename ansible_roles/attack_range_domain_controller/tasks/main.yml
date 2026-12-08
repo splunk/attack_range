@@ -4,16 +4,14 @@
   win_feature:
     name: DNS
     state: present
-    include_tasks_management_tools: yes
-    include_tasks_sub_features: yes
+    include_management_tools: yes
+    include_sub_features: yes
   register: _windows_dns_server
 
 - name: reboot | Rebooting Server
   win_reboot:
-    reboot_timeout_sec: 3600
-  when: >
-    _windows_dns_server['restart_needed'] is defined and
-    _windows_dns_server['restart_needed']
+    reboot_timeout: 3600
+  when: _windows_dns_server.reboot_required | default(false)
 
 - name: set local admin password
   win_user:
@@ -29,23 +27,26 @@
 - name: features | Installing AD Domain Services
   win_feature:
     name: AD-Domain-Services
-    include_tasks_management_tools: yes
-    include_tasks_sub_features: yes
+    include_management_tools: yes
+    include_sub_features: yes
     state: present
 
 - name: Creating a windows domain
   microsoft.ad.domain:
     dns_domain_name: "attackrange.local"
     safe_mode_password: "{{ ar_domain_controller_password }}"
+  register: _windows_domain
 
 - name: Setting DNS Servers
   win_dns_client:
     adapter_names: "*"
     ipv4_addresses: "127.0.0.1"
 
+# Only a new forest needs the reboot. On later runs the domain already exists.
 - name: reboot | Rebooting Server
   win_reboot:
     post_reboot_delay: 60
+  when: _windows_domain.reboot_required | default(false)
 
 - name: Managing Domain Controller Membership
   microsoft.ad.domain_controller:
@@ -56,14 +57,27 @@
     state: "domain_controller"
   register: _windows_domain_controller
 
+- name: reboot | Rebooting Server after promotion
+  win_reboot:
+    post_reboot_delay: 60
+  when: _windows_domain_controller.reboot_required | default(false)
+
 - name: Enable Kerberos LogLevel
-  win_shell: reg add HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Kerberos\Parameters /v “LogLevel” /t REG_DWORD /d 1
+  win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\Kerberos\Parameters
+    name: LogLevel
+    type: dword
+    data: 1
 
 - name: Enable Kerberos Authentication Service Logging
-  win_shell: auditpol /set /category:"Account Logon" /subcategory:"Kerberos Authentication Service" /success:enable /failure:enable
+  win_audit_policy_system:
+    subcategory: Kerberos Authentication Service
+    audit_type: success, failure
 
 - name: Enable Kerberos Service Ticket Operations Logging
-  win_shell: auditpol /set /category:"Account Logon" /subcategory:"Kerberos Service Ticket Operations" /success:enable /failure:enable
+  win_audit_policy_system:
+    subcategory: Kerberos Service Ticket Operations
+    audit_type: success, failure
 
 - name: Disable Domain firewall
   win_firewall:

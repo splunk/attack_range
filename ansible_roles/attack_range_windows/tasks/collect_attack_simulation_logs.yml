@@ -9,3 +9,4 @@
   win_copy:
     src: atomic_red_team_execution_inputs.conf
     dest: 'C:\Program Files\SplunkUniversalForwarder\etc\apps\attack_simulation_inputs_app\local\inputs.conf'
+  notify: Restart splunk

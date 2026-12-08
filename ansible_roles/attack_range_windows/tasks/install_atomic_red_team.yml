@@ -13,6 +13,7 @@
 - name: Check installed providers
   win_shell: Get-PackageProvider -ListAvailable
   register: providers
+  changed_when: false
 
 - name: Install NuGet Provider
   win_shell: |
@@ -28,14 +29,26 @@
 
 - name: Install powershell-yaml module
   win_shell: |
+    if (Get-Module -ListAvailable -Name powershell-yaml) { exit 0 }
     Install-Module -Name powershell-yaml -Force -SkipPublisherCheck
+    Write-Output 'CHANGED'
+  register: _powershell_yaml
+  changed_when: "'CHANGED' in _powershell_yaml.stdout"
 
-- name: Install Atomic Red Team
+# -Force on the installers replaces an existing copy, so skip each one once installed.
+- name: Install Invoke-AtomicRedTeam
   win_shell: |
     IEX (IWR https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicredteam.ps1 -UseBasicParsing)
     Install-AtomicRedTeam -Force
+  args:
+    creates: C:\AtomicRedTeam\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1
+
+- name: Install the Atomic Red Team atomics folder
+  win_shell: |
     IEX (IWR 'https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicsfolder.ps1' -UseBasicParsing)
     Install-AtomicsFolder -Force -RepoOwner redcanaryco -Branch master
+  args:
+    creates: C:\AtomicRedTeam\atomics
 
 - name: copy default powershell profile
   win_copy:

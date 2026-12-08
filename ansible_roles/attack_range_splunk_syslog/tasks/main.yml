@@ -17,9 +17,14 @@
     group: root
     mode: "0644"
 
+- name: Read the running unprivileged port start
+  ansible.builtin.command: sysctl -n net.ipv4.ip_unprivileged_port_start
+  register: attack_range_splunk_port_start
+  changed_when: false
+
 - name: Apply unprivileged port sysctl
   ansible.builtin.command: sysctl -w net.ipv4.ip_unprivileged_port_start=0
-  changed_when: false
+  when: attack_range_splunk_port_start.stdout | trim != '0'
 
 - name: Create Splunk syslog app directories
   ansible.builtin.file:

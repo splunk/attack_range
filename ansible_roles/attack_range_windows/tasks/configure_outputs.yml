@@ -10,3 +10,4 @@
   win_template:
     src: outputs.conf.j2
     dest: C:\Program Files\SplunkUniversalForwarder\etc\apps\win_outputs_app\local\outputs.conf
+  notify: Restart splunk

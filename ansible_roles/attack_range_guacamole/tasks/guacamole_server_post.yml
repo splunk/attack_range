@@ -6,6 +6,7 @@
     line: 'GUACAMOLE_HOME=/etc/guacamole'
     create: yes
     state: present
+  notify: Restart tomcat
 
 - name: Set GUACAMOLE_HOME in /etc/profile
   ansible.builtin.lineinfile:
@@ -19,6 +20,9 @@
   template:
     src: guacamole.properties.j2
     dest: /etc/guacamole/guacamole.properties
+  notify:
+    - Restart guacd
+    - Restart tomcat
 
 - name: link guacamole
   ansible.builtin.file:
@@ -26,6 +30,7 @@
     dest: /opt/tomcat/tomcatapp/.guacamole
     state: link
     force: no
+  notify: Restart tomcat
 
 - name: Give permission
   ansible.builtin.file:
@@ -38,16 +43,17 @@
   template:
     src: user-mapping.xml
     dest: /etc/guacamole/user-mapping.xml
+  notify: Restart tomcat
 
 - name: Create a new folder
   file:
     path: /home/ubuntu/shared-folder
     state: directory
 
-- name: Restart guacd and tomcat
+- name: Make sure guacd and tomcat are running
   ansible.builtin.systemd:
     name: "{{ item }}"
-    state: restarted
+    state: started
   loop:
     - tomcat
     - guacd

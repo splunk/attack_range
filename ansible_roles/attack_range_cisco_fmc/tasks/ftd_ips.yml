@@ -117,6 +117,8 @@
     validate_certs: "{{ ar_cisco_fmc_validate_certs }}"
     status_code: [200, 204]
     timeout: 60
+  # Already overridden to ALERT on an earlier run.
+  when: (ar_cisco_fmc_policy_sid_items[0].overrideState | default('')) | upper != 'ALERT'
 
 - name: List variable sets
   ansible.builtin.uri:
