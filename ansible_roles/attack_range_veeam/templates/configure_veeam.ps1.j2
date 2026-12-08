@@ -56,7 +56,7 @@ $job = Get-VBRComputerBackupJob -Name $jobName -ErrorAction SilentlyContinue
 if (-not $job) {
     $repository = Get-VBRBackupRepository -Name '{{ ar_veeam_repository }}'
     $daily = New-VBRDailyOptions -DayOfWeek Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday -Period '{{ ar_veeam_schedule_time }}'
-    $jobSchedule = New-VBRServerScheduleOptions -Type Daily -DailyOptions $daily -EnableRetry
+    $jobSchedule = New-VBRServerScheduleOptions -Type Daily -DailyOptions $daily -EnableRetry -RetryCount 3 -RetryTimeout 10
     $job = Add-VBRComputerBackupJob -OSPlatform Windows -Type Server -Mode ManagedByBackupServer `
         -Name $jobName -Description 'Attack Range Windows servers' `
         -BackupObject $group -BackupType EntireComputer -BackupRepository $repository `
