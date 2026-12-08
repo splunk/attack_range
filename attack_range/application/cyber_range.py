@@ -342,9 +342,12 @@ def _check_references(
             [step.vars, step.environment] for step in server.spec.provisioning if isinstance(step, AnsibleStep)
         ]
         check(owner, resolvable, allow_outputs=False)
+        # Links are built when the range is shown, after provisioning, so they may read outputs too.
+        hosts = [service.host for service in server.spec.services if service.host is not None]
+        check(owner, hosts, allow_outputs=True)
         everywhere = find_references(server.model_dump(mode="json"))
-        if len(everywhere) != len(find_references(resolvable)):
-            raise CyberRangeError(f"{owner} has references outside provisioning vars and environment")
+        if len(everywhere) != len(find_references(resolvable)) + len(find_references(hosts)):
+            raise CyberRangeError(f"{owner} has references outside provisioning vars, environment, and service hosts")
     for service in services:
         owner = f"managed service '{service.metadata.name}'"
         render_vars = service.spec.render.vars if service.spec.render is not None else {}

@@ -18,7 +18,7 @@ from attack_range.application.provisioner import Provisioner, ProvisionerError, 
 from attack_range.application.references import resolve_server_references
 from attack_range.application.service_deployer import ServiceDeployer
 from attack_range.domain.entities import ManagedService, parse_document
-from attack_range.domain.entities.server import AnsibleStep
+from attack_range.domain.entities.server import AnsibleStep, Server
 from attack_range.domain.value_objects.range_state import RangeState
 from attack_range.domain.value_objects.references import Reference, find_references, resolve
 from attack_range.use_cases.build import Build, BuildInputDto
@@ -66,6 +66,10 @@ def _load(lab: Path) -> CyberRange:
     return FileCyberRangeRepository().load(lab)
 
 
+def _matomo(cyber_range: CyberRange) -> Server:
+    return next(server for server in cyber_range.servers if server.metadata.name == "matomo")
+
+
 # --- documents and references -------------------------------------------------
 
 
@@ -73,7 +77,8 @@ def test_template_loads_with_its_service() -> None:
     cyber_range = _load(TEMPLATE)
     assert [service.metadata.name for service in cyber_range.services] == ["website"]
     assert cyber_range.service_binding(cyber_range.services[0]).spec.realize == "amplify-app"
-    assert len(cyber_range.documents) == 6
+    assert sorted(server.metadata.name for server in cyber_range.servers) == ["kali", "matomo", "splunk", "win"]
+    assert len(cyber_range.documents) == 12
 
 
 def test_service_type_must_match_realizer() -> None:
@@ -162,7 +167,7 @@ def test_resolve_keeps_the_type_of_a_whole_reference() -> None:
 
 def test_server_references_resolve_from_terraform_outputs() -> None:
     cyber_range = resolve_server_references(_load(TEMPLATE), TF_OUTPUTS)
-    step = cyber_range.servers[0].spec.provisioning[0]
+    step = _matomo(cyber_range).spec.provisioning[0]
     assert isinstance(step, AnsibleStep)
     assert step.vars["matomo_domain"] == "3.8.1.2.sslip.io"
     assert step.vars["matomo_site_url"] == "https://main.d1abc.amplifyapp.com"
@@ -196,7 +201,7 @@ def test_aws_renders_an_amplify_app_and_branch() -> None:
 
 def test_server_play_stores_outputs(tmp_path: Path) -> None:
     cyber_range = _load(TEMPLATE)
-    _write_server_play(tmp_path, cyber_range.servers, {"matomo": "10.0.1.20"}, tmp_path / "key")
+    _write_server_play(tmp_path, [_matomo(cyber_range)], {"matomo": "10.0.1.20"}, tmp_path / "key")
     play = yaml.safe_load((tmp_path / "provision.yml").read_text())[0]
     task = play["post_tasks"][0]
     assert task["delegate_to"] == "localhost"
@@ -254,7 +259,7 @@ def test_amplify_deployment_uploads_the_rendered_site(home: AttackRangeHome) -> 
     )
     assert [name for name, _ in client.calls] == ["create_deployment", "start_deployment"]
     archive = zipfile.ZipFile(io.BytesIO(uploads[0]))
-    assert sorted(archive.namelist()) == ["about.html", "index.html", "style.css"]
+    assert sorted(archive.namelist()) == ["about.html", "download.txt", "index.html", "style.css"]
     index = archive.read("index.html").decode()
     assert "var u = \"https://3.8.1.2.sslip.io/\";" in index and "'setSiteId', '1'" in index
 
@@ -357,7 +362,7 @@ def test_build_provisions_matomo_then_deploys_the_site(home: AttackRangeHome) ->
     presented = boundary.presented
     assert presented is not None and presented.success, presented
     assert guests.provisioned is not None
-    step = guests.provisioned.servers[0].spec.provisioning[0]
+    step = _matomo(guests.provisioned).spec.provisioning[0]
     assert isinstance(step, AnsibleStep) and step.vars["matomo_domain"] == "3.8.1.2.sslip.io"
     assert deployer.deployed == [(
         "website",
@@ -369,3 +374,41 @@ def test_build_provisions_matomo_then_deploys_the_site(home: AttackRangeHome) ->
     assert record.outputs["provisioning"] == {"matomo": {"site_id": 1, "url": "https://3.8.1.2.sslip.io/"}}
     content = home.documents_dir(record.id) / "content" / "website" / "index.html"
     assert content.is_file()
+
+
+# --- api ---------------------------------------------------------------------
+
+
+def test_api_lists_managed_services_with_their_url() -> None:
+    from api.service import _managed_services
+
+    cyber_range = _load(TEMPLATE)
+    assert _managed_services(cyber_range, TF_OUTPUTS) == [
+        {
+            "name": "website",
+            "type": "static-site",
+            "provider": "aws",
+            "realize": "amplify-app",
+            "location": cyber_range.location,
+            "url": "https://main.d1abc.amplifyapp.com",
+        }
+    ]
+    assert _managed_services(cyber_range, {})[0]["url"] is None
+
+
+def test_service_link_uses_its_host_reference() -> None:
+    from api.service import _servers
+
+    cyber_range = _load(TEMPLATE)
+    matomo = next(server for server in _servers(cyber_range, TF_OUTPUTS) if server["name"] == "matomo")
+    assert matomo["services"][0]["url"] == "https://3.8.1.2.sslip.io/"
+    unbuilt = next(server for server in _servers(cyber_range, {}) if server["name"] == "matomo")
+    assert unbuilt["services"][0]["url"] is None
+
+
+def test_service_host_reference_must_name_a_server(lab: Path) -> None:
+    data = _documents(lab)["matomo.server.yaml"]
+    data["spec"]["services"][0]["host"] = "${server.nope.publicIp}.sslip.io"
+    _write(lab, "matomo.server.yaml", data)
+    with pytest.raises(CyberRangeError, match="unknown server"):
+        _load(lab)

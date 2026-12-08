@@ -152,8 +152,8 @@ DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443, "ssh": 22, "rdp": 338
 class Service(SpecModel):
     """A service on the guest that the web console links to. Display only: nothing is provisioned.
 
-    The host comes from the server's addresses after the build. `$USER$` and `$PASSWORD$`
-    in `username` and `password` are replaced from the home config.
+    The host comes from the server's addresses after the build, or from `host`. `$USER$` and
+    `$PASSWORD$` in `username` and `password` are replaced from the home config.
     """
 
     name: str = Field(min_length=1)
@@ -163,6 +163,9 @@ class Service(SpecModel):
     path: str = "/"
     address: Literal["auto", "public", "private"] = "auto"
     """Which server address the link uses. `auto` uses the public address when there is one."""
+    host: Optional[str] = Field(default=None, min_length=1)
+    """Host name the link uses instead of a server address, such as `${server.web.publicIp}.sslip.io`.
+    May hold `${server...}`, `${service...}`, and `${output...}` references."""
     username: Optional[str] = Field(default=None, min_length=1)
     password: Optional[str] = Field(default=None, min_length=1)
 

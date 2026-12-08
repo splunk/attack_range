@@ -1,0 +1,21 @@
+Garage2Global — Digital Growth Starter Kit
+==========================================
+
+Thanks for downloading. This file is served from a static site hosted on
+AWS Amplify, and every click on the download link was tracked by Matomo.
+
+What we do
+----------
+- Business Growth Strategies
+- SEO Services (on-page, off-page, technical)
+- Digital Marketing (content, social, email, paid ads)
+- Mobile App Development (iOS and Android)
+- Custom Website Design
+- Branding & Identity
+
+Get in touch
+------------
+Email:   hello@garage2global.org
+Web:     https://garage2global.org
+
+© 2026 Garage2Global. All rights reserved.

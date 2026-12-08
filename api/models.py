@@ -356,6 +356,17 @@ class ServerView(BaseModel):
     services: list[ServiceView] = Field(default_factory=list)
 
 
+class ManagedServiceView(BaseModel):
+    """A cloud or SaaS service of the range, such as an AWS Amplify website."""
+
+    name: str
+    type: str = Field(description="Service type, for example static-site")
+    provider: str
+    realize: str = Field(description="What realizes it at the provider, for example amplify-app")
+    location: str
+    url: str | None = Field(None, description="Public URL once the build has created the service")
+
+
 class HistoryEntry(BaseModel):
     state: str
     at: str
@@ -380,6 +391,7 @@ class RangeDetail(RangeSummary):
     history: list[HistoryEntry] = Field(default_factory=list)
     network: NetworkView | None = None
     servers: list[ServerView] = Field(default_factory=list)
+    managed_services: list[ManagedServiceView] = Field(default_factory=list)
     files: list[str] = Field(default_factory=list)
     file_contents: dict[str, str] = Field(
         default_factory=dict, description="Text of each config file in `files`, keyed by its name"

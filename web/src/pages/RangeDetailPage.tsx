@@ -149,6 +149,7 @@ export function RangeDetailPage() {
   const hasGateway = Boolean(gateway?.public_ip) && range.state !== "wait_for_vpn";
   const live = isPollingState(range.state);
   const services = serviceRows(range.servers);
+  const managed = range.managed_services ?? [];
 
   return (
     <Page
@@ -258,7 +259,7 @@ export function RangeDetailPage() {
 
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat icon={<Server className="h-4 w-4" />} label="Servers" value={range.servers.length} />
-        <Stat icon={<KeyRound className="h-4 w-4" />} label="Services" value={services.length} />
+        <Stat icon={<KeyRound className="h-4 w-4" />} label="Services" value={services.length + managed.length} />
         <Stat
           icon={<Network className="h-4 w-4" />}
           label="Network"
@@ -285,8 +286,8 @@ export function RangeDetailPage() {
         <TabPanel value="overview">
           <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
             <div className="flex min-w-0 flex-col gap-6">
-              {services.length > 0 ? (
-                <ServicesSection servers={range.servers} />
+              {services.length + managed.length > 0 ? (
+                <ServicesSection servers={range.servers} managed={managed} />
               ) : (
                 <EmptyState title="No services yet">
                   {range.state === "built"

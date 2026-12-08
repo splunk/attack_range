@@ -61,6 +61,19 @@ export type ServerView = {
   services: ServiceView[];
 };
 
+/** A cloud or SaaS service of the range, such as an AWS Amplify website. */
+export type ManagedServiceView = {
+  name: string;
+  /** Service type, for example static-site. */
+  type: string;
+  provider: string;
+  /** What realizes it at the provider, for example amplify-app. */
+  realize: string;
+  location: string;
+  /** Public URL once the build has created the service. */
+  url: string | null;
+};
+
 export type HistoryEntry = {
   state: string;
   at: string;
@@ -72,6 +85,8 @@ export type RangeDetail = RangeSummary & {
   history: HistoryEntry[];
   network: NetworkView | null;
   servers: ServerView[];
+  /** Cloud or SaaS services. Missing from older APIs. */
+  managed_services?: ManagedServiceView[];
   files: string[];
   /** Text of each config file in `files`, keyed by its name. */
   file_contents: Record<string, string>;

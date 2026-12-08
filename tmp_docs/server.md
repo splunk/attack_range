@@ -142,6 +142,7 @@ provisioning:
 | `port` | no | 1 to 65535. Defaults to the scheme's standard port: 80, 443, 22, or 3389. |
 | `path` | no | URL path starting with `/`. Default `/`. |
 | `address` | no | `auto` (default) uses the public address when the server has one, otherwise the private address. `public` or `private` picks one. |
+| `host` | no | Host name the link uses instead of a server address, for example `${server.matomo.publicIp}.sslip.io`. May hold `${server...}`, `${service...}`, and `${output...}` [references](references.md). Overrides `address`. |
 | `username` | no | Login shown next to the link. |
 | `password` | no | Password shown, masked, next to the link. `$PASSWORD$` is replaced from the home config. |
 

@@ -14,6 +14,8 @@ import yaml
 from dependency_injector import providers
 
 from attack_range.application.cyber_range import CyberRange
+from attack_range.application.references import reference_lookup
+from attack_range.domain.value_objects.references import UnresolvedReference, resolve
 from attack_range.application.images import ImageCatalogError, PublishedImage
 from attack_range.application.overrides import OverrideError, parse_field_override
 from attack_range.domain.entities.common import Provider, RangeNameError, checked_range_name
@@ -699,9 +701,11 @@ def _detail(got: GetRangeOutputDto) -> dict[str, Any]:
     ]
     detail["network"] = None
     detail["servers"] = []
+    detail["managed_services"] = []
     if got.cyber_range is not None:
         detail["network"] = _network(got.cyber_range)
         detail["servers"] = _servers(got.cyber_range, got.record.outputs)
+        detail["managed_services"] = _managed_services(got.cyber_range, got.record.outputs)
     return detail
 
 
@@ -740,15 +744,40 @@ def _servers(cyber_range: CyberRange, outputs: dict[str, Any]) -> list[dict[str,
                 f"{interface.name} {interface.segment} {interface.address}"
                 for interface in server.spec.interfaces
             ],
-            "services": [_service(service, entry) for service in server.spec.services],
+            "services": [_service(service, entry, outputs) for service in server.spec.services],
         })
     return servers
 
 
-def _service(service: Service, entry: dict[str, Any]) -> dict[str, Any]:
+def _managed_services(cyber_range: CyberRange, outputs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Cloud or SaaS services of the range, with the URL Terraform published for each."""
+    published = outputs.get("services")
+    services = []
+    for service in cyber_range.services:
+        entry = published.get(service.metadata.name) if isinstance(published, dict) else None
+        entry = entry if isinstance(entry, dict) else {}
+        binding = cyber_range.service_binding(service).spec
+        url = entry.get("url")
+        services.append({
+            "name": service.metadata.name,
+            "type": service.spec.type,
+            "provider": binding.provider,
+            "realize": binding.realize,
+            "location": binding.location,
+            "url": url if isinstance(url, str) and url else None,
+        })
+    return services
+
+
+def _service(service: Service, entry: dict[str, Any], outputs: dict[str, Any]) -> dict[str, Any]:
     """A declared service with its URL once the build has recorded the server's addresses."""
     public, private = entry.get("public_ip"), entry.get("private_ip")
-    if service.address == "public":
+    if service.host is not None:
+        try:
+            host = str(resolve(service.host, reference_lookup(outputs)))
+        except UnresolvedReference:
+            host = None
+    elif service.address == "public":
         host = public
     elif service.address == "private":
         host = private

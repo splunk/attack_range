@@ -27,7 +27,8 @@ spec:
   services:
     - name: Matomo
       scheme: https
-      address: public
+      # The certificate and Matomo's trusted hosts name the sslip.io host, not the bare address.
+      host: ${server.matomo.publicIp}.sslip.io
       username: admin
       password: $PASSWORD$
 
