@@ -8,6 +8,7 @@ from attack_range.domain.entities.common import Provider
 from attack_range.application.overrides import DeployOverrides
 from attack_range.use_cases.build import BuildInputDto
 from attack_range.use_cases.destroy import DestroyInputDto
+from attack_range.use_cases.stop import StopInputDto
 from attack_range.use_cases.share import ShareInputDto, ShareRequest, UnshareInputDto
 from attack_range.use_cases.update import UpdateInputDto
 from attack_range_infrastructure.storage import UserConfig, UserConfigError
@@ -111,6 +112,17 @@ def destroy_action(
     record = use_case.begin(DestroyInputDto(range_id=range_id, force=force))
     if record is not None:
         run_range_command(container, record, "destroy", lambda: use_case.finish(record))
+    return _exit_code(container)
+
+
+def stop_action(range_id: UUID) -> int:
+    """Stop the command running for `range_id` and return the exit code.
+
+    The range becomes build_failed or destroy_failed with the error `stopped`. Its
+    infrastructure is left as it is.
+    """
+    container = _container("terraform")
+    container.stop_factory().execute(StopInputDto(range_id=range_id))
     return _exit_code(container)
 
 

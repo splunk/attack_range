@@ -110,6 +110,7 @@ uv run attack-range share <RANGE_ID> alice --source 198.51.100.4  # give alice t
 uv run attack-range unshare <RANGE_ID> alice   # revoke alice's config and close the perimeter it opened
 uv run attack-range list                      # show the ranges and their state
 uv run attack-range get <RANGE_ID>            # show one range, its network, and its servers
+uv run attack-range stop <RANGE_ID>           # stop a running build, update, share, or destroy
 uv run attack-range destroy <RANGE_ID>        # remove a range again (asks for confirmation)
 uv run attack-range init                      # set or replace the stored user name and password, and print a new API key
 uv run attack-range upload azure VHD --region westeurope   # upload a .vhd or .vhd.bz2 and print its image id
@@ -185,6 +186,7 @@ Every request except `POST /user/login`, the OpenAPI document, and the Elements 
 | `POST` | `/ranges/{range_id}/remove` | `update remove` (returns while the range is `building`) |
 | `POST` | `/ranges/{range_id}/share` | `share` (returns while the range is `building`). The configuration is then in `shares` of `GET /ranges/{range_id}` |
 | `POST` | `/ranges/{range_id}/unshare` | `unshare` (returns while the range is `building`) |
+| `POST` | `/ranges/{range_id}/stop` | `stop`. The range is `build_failed` or `destroy_failed` with the error `stopped` when the response returns |
 | `POST` | `/ranges/{range_id}/destroy` | `destroy` (returns while the range is `destroying`). `force=true` also destroys a range that is still `building` or `destroying` |
 | `POST` | `/user/login` | return the API key for the stored user name and password |
 | `POST` | `/init` | `init` |
@@ -218,8 +220,10 @@ stateDiagram-v2
     building --> wait_for_vpn
     building --> built
     building --> build_failed
+    building --> build_failed: stop
     building --> destroying: destroy --force
     wait_for_vpn --> building
+    wait_for_vpn --> build_failed: stop
     wait_for_vpn --> destroying: destroy
     built --> building
     built --> destroying: destroy
@@ -228,11 +232,14 @@ stateDiagram-v2
     destroying --> destroying: destroy --force
     destroying --> destroyed
     destroying --> destroy_failed
+    destroying --> destroy_failed: stop
     destroy_failed --> destroying: destroy
     destroyed --> [*]
 ```
 
 A failed or interrupted build ends in `build_failed` and can still be destroyed. A failed destroy can be run again. After a successful destroy, the range folder is deleted, including its record, documents, keys, and WireGuard client configuration. A destroyed range that is still on disk is deleted by the next command (`build`, `destroy`, or `list`), which says so on stderr. Ranges in any other state are never deleted. The same command marks a range `build_failed` when it has been `building` for longer than 90 minutes, measured from the time it entered `building`. A range in `wait_for_vpn` can be destroyed. A range that is still `building` cannot, unless `destroy` is run with `--force` (or the API is called with `force=true`). That stops the range's terraform, ansible, and ssh processes and then destroys the infrastructure. A range stuck in `destroying`, for example because the process running the destroy was killed or the API container restarted, is destroyed again with `destroy --force` in the same way.
+
+`stop <RANGE_ID>` ends whatever runs for a range without destroying anything: a `build`, `update`, or `share` that is `building` or `wait_for_vpn` becomes `build_failed`, and a `destroy` that is `destroying` becomes `destroy_failed`, each with the error `stopped`. It works whether the command runs in another terminal or in the API, and the web console's range page has a **Stop** button for it. The range is stored as failed first. Then every running log of the range gets an empty `<log>.stop` file next to it, and the range's terraform, ansible, and ssh processes are stopped. The command that writes a marked log starts no further terraform or ansible process, so a killed play is not retried and servers that follow it in `after` do not start. What was created so far stays in place. Run `update change <RANGE_ID>` with the template to provision it again, or `destroy` it. `destroy --force` marks the running logs in the same way before it stops the processes.
 
 ---
 

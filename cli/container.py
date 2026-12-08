@@ -6,6 +6,7 @@ from dependency_injector import containers, providers
 from attack_range.use_cases.build import Build
 from attack_range.use_cases.fail_stale_builds import FailStaleBuilds
 from attack_range.use_cases.destroy import Destroy
+from attack_range.use_cases.stop import Stop
 from attack_range.use_cases.get_range import GetRange
 from attack_range.use_cases.list_ranges import ListRanges
 from attack_range.use_cases.prune_ranges import PruneRanges
@@ -108,6 +109,12 @@ class Container(containers.DeclarativeContainer):
         documents=range_documents,
         store=range_store,
         provisioner=provisioner,
+        commands=range_commands,
+    )
+    stop_factory = providers.Factory(
+        Stop,
+        output_boundary=output_boundary,
+        store=range_store,
         commands=range_commands,
     )
     list_factory = providers.Factory(

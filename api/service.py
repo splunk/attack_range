@@ -31,6 +31,7 @@ from attack_range.use_cases.list_images import ListUploadedImagesOutputDto
 from attack_range.use_cases.list_ranges import ListRangesInputDto, ListRangesOutputDto
 from attack_range.use_cases.provision import ProvisionOutputDto
 from attack_range.use_cases.prune_ranges import PruneRangesInputDto
+from attack_range.use_cases.stop import StopInputDto
 from attack_range.use_cases.share import ShareError, ShareInputDto, ShareRequest, UnshareInputDto, parse_source
 from attack_range.use_cases.update import UpdateInputDto
 from attack_range.use_cases.upload_image import (
@@ -423,6 +424,13 @@ def destroy(range_id: UUID, terraform: str, force: bool = False) -> tuple[dict[s
         return _provision(session)
     log_path = _start_range_command(session, record, "destroy", lambda: use_case.finish(record))
     return _accepted(record, log_path, "destroy")
+
+
+def stop(range_id: UUID) -> tuple[dict[str, Any], int]:
+    """Stop the command running for the range. It becomes build_failed or destroy_failed with the error `stopped`."""
+    session = CommandSession()
+    session.container.stop_factory().execute(StopInputDto(range_id=range_id))
+    return _provision(session)
 
 
 def list_ranges(include_destroyed: bool) -> dict[str, Any]:

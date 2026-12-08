@@ -8,6 +8,9 @@ line names the command, and the last line, once it ends, says how it ended:
     2026-12-03T10:14:40Z === attack-range build finished: built ===
 
 A log without the closing line is still running, or its process was killed.
+
+`stop` leaves an empty `<log>.stop` file next to each log that is still running. The command
+writing that log starts no further terraform or ansible process.
 """
 
 import re
@@ -67,6 +70,10 @@ class FileLog(ProvisionLog):
                 self._write(stamped)
             self._pending.clear()
         self._inner.line(f"log: {path}")
+
+    def stop_requested(self) -> bool:
+        path = self.path
+        return path is not None and stop_marker(path).exists()
 
     def close(self, status: str, error: Optional[str] = None) -> None:
         """Write the closing line and stop writing to the file."""
@@ -137,6 +144,11 @@ class LogChunk:
     error: Optional[str]
 
 
+def stop_marker(path: Path) -> Path:
+    """The file that tells the command writing the log at `path` to stop."""
+    return path.with_name(path.name + ".stop")
+
+
 class LogNotFound(LookupError):
     """Raised for a log id that is malformed or not in the folder."""
 
@@ -164,6 +176,19 @@ class LogFolder:
             return []
         infos = [self._info(path) for path in self.directory.glob("*.log") if LOG_ID.match(path.stem)]
         return sorted(infos, key=lambda info: info.id, reverse=True)
+
+    def stop_running(self) -> "list[str]":
+        """Mark every log that has no closing line as stopped. Returns their ids."""
+        stopped: list[str] = []
+        for info in self.list():
+            if info.finished:
+                continue
+            try:
+                stop_marker(self.directory / f"{info.id}.log").touch()
+            except OSError:
+                continue
+            stopped.append(info.id)
+        return stopped
 
     def read(self, log_id: str, offset: int = 0, limit: int = READ_LIMIT) -> LogChunk:
         """Text from byte `offset`, at most `limit` bytes, ending on a whole line when it can."""

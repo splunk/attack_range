@@ -16,6 +16,7 @@ from cli.actions.provision import (
     build_action,
     destroy_action,
     share_action,
+    stop_action,
     unshare_action,
     update_action,
     update_change_action,
@@ -117,6 +118,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     _terraform_argument(unshare)
 
+    stop = actions.add_parser(
+        "stop",
+        help="Stop a running build, update, share, or destroy and keep the infrastructure it created so far",
+    )
+    stop.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
+
     destroy = actions.add_parser("destroy", help="Remove all infrastructure of a cyber range")
     destroy.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
     destroy.add_argument(
@@ -175,6 +182,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(share_action(args.range_id, args.name, args.source, args.terraform))
     if args.action == "unshare":
         sys.exit(unshare_action(args.range_id, args.name, args.keep_source, args.terraform))
+    if args.action == "stop":
+        sys.exit(stop_action(args.range_id))
     if args.action == "destroy":
         if not args.yes and not sys.stdin.isatty():
             parser.error("destroy needs --yes when it does not run in a terminal")

@@ -42,8 +42,11 @@
 - name: Expose the web console beyond localhost
   community.windows.win_lineinfile:
     path: '{{ ar_activemq_home }}\conf\jetty.xml'
-    regexp: '^(\s*)<property name="host" value="127\.0\.0\.1"/>'
-    line: '\1<property name="host" value="{{ ar_activemq_web_console_host }}"/>'
+    # Only the jettyPort bean sets a literal address; the connector uses #{systemProperties...}.
+    # win_lineinfile uses .NET regex, so the backreference is $1. The optional literal \1
+    # repairs files written by an earlier version of this task.
+    regexp: '^(\s*)(?:\\1)?<property name="host" value="[0-9.]+"/>\s*$'
+    line: '$1<property name="host" value="{{ ar_activemq_web_console_host }}"/>'
     backrefs: true
 
 # The service runs as LocalSystem, whose PATH may not include the new JDK yet.

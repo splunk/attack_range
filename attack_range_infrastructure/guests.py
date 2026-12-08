@@ -29,7 +29,7 @@ from attack_range.application.operator import NullOperator, Operator
 from attack_range.application.provisioner import NullProvisionLog, ProvisionLog, ProvisionerError
 from attack_range.domain.entities.server import AnsibleStep, Server
 from attack_range_infrastructure.ansible_config import ansible_cfg
-from attack_range_infrastructure.command import stream_command
+from attack_range_infrastructure.command import stop_requested, stream_command
 from attack_range_infrastructure.keys import PRIVATE_KEY
 from attack_range_infrastructure.storage.home import AttackRangeHome
 from attack_range_infrastructure.terraform.wireguard import (
@@ -487,6 +487,9 @@ class _PrefixedLog(ProvisionLog):
 
     def line(self, text: str) -> None:
         self._inner.line(f"[{self._name}] {text}")
+
+    def stop_requested(self) -> bool:
+        return stop_requested(self._inner)
 
 
 def _gnu_tar(environment: dict[str, str]) -> Path | None:

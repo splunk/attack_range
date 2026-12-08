@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from attack_range.application.provisioner import ProvisionLog
+from attack_range.application.provisioner import CommandStopped, ProvisionLog
 
 
 def stream_command(
@@ -21,7 +21,13 @@ def stream_command(
     A command that prints nothing keeps running until it exits. Output is read
     in pieces, so a long line cannot fill the pipe while the reader waits for
     a newline.
+
+    Raises `CommandStopped` without starting the command once the run was stopped, so
+    retries and later steps of a stopped build do not run.
     """
+    if stop_requested(log):
+        log.line(f"stopped: {command[0]} was not started")
+        raise CommandStopped("stopped")
     pieces: list[str] = []
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     with subprocess.Popen(
@@ -56,6 +62,12 @@ def stream_command(
                 _stop(process)
                 returncode = process.wait()
     return subprocess.CompletedProcess(command, returncode, "".join(pieces), "")
+
+
+def stop_requested(log: ProvisionLog) -> bool:
+    """Whether the run `log` belongs to was stopped. A log without the check never is."""
+    check = getattr(log, "stop_requested", None)
+    return bool(check()) if callable(check) else False
 
 
 def _emit(log: ProvisionLog, pending: str) -> str:

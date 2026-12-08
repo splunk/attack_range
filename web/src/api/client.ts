@@ -196,6 +196,16 @@ export async function destroyRange(
   throw new ApiError(result.message, result.status);
 }
 
+/** Stop the build, update, share, or destroy running for a range. The infrastructure is kept. */
+export async function stopRange(rangeId: string): Promise<ProvisionResult> {
+  const result = await request<ProvisionResult>(`/ranges/${rangeId}/stop`, { method: "POST" });
+  if (result.ok && isProvision(result.data)) return result.data;
+  throw new ApiError(
+    isProvision(result.data) && result.data.error ? result.data.error : result.message,
+    result.status,
+  );
+}
+
 export async function updateAdd(
   rangeId: string,
   location: string,

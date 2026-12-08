@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowRight,
+  CircleStop,
   Cloud,
   Download,
   Eye,
@@ -19,7 +20,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 
-import { continueRange, destroyRange, getRange, listRangeLogs, readRangeLog, ApiError } from "@/api/client";
+import { continueRange, destroyRange, getRange, listRangeLogs, readRangeLog, stopRange, ApiError } from "@/api/client";
 import type { RangeDetail, ServerView } from "@/api/types";
 import { LogPanel } from "@/components/logs/LogPanel";
 import { PerimeterSection } from "@/components/perimeter/PerimeterSection";
@@ -65,6 +66,7 @@ export function RangeDetailPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDestroy, setConfirmDestroy] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
   const [force, setForce] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [followLog, setFollowLog] = useState<string | null>(null);
@@ -122,6 +124,23 @@ export function RangeDetailPage() {
     }
   }
 
+  async function onStop() {
+    if (!range) return;
+    setPending(true);
+    setActionError(null);
+    try {
+      const stopped = await stopRange(range.id);
+      toast({ title: "Stopped", description: `${stopped.name ?? range.name} is ${stateLabel(stopped.state ?? "")}.` });
+      setConfirmStop(false);
+      await reload();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not stop the range.");
+      setConfirmStop(false);
+    } finally {
+      setPending(false);
+    }
+  }
+
   if (loading && !range) return <Loading label="Loading range" />;
   if (removed) {
     return (
@@ -143,6 +162,7 @@ export function RangeDetailPage() {
   }
 
   const canDestroy = range.state !== "destroying" && range.state !== "destroyed";
+  const canStop = range.state === "building" || range.state === "wait_for_vpn" || range.state === "destroying";
   const canUpdate = range.state !== "building" && range.state !== "destroying" && range.state !== "destroyed";
   const canShare = range.state === "built" || range.state === "build_failed";
   const gateway = range.outputs?.wireguard as { public_ip?: string } | undefined;
@@ -192,6 +212,12 @@ export function RangeDetailPage() {
             >
               <Pencil className="h-4 w-4" />
               Update
+            </Button>
+          ) : null}
+          {canStop ? (
+            <Button variant="secondary" onClick={() => setConfirmStop(true)}>
+              <CircleStop className="h-4 w-4" />
+              Stop
             </Button>
           ) : null}
           {canDestroy ? (
@@ -373,6 +399,28 @@ export function RangeDetailPage() {
           <Button variant="danger" disabled={pending || (range.state === "building" && !force)} onClick={() => void onDestroy()}>
             <Trash2 className="h-4 w-4" />
             {pending ? "Working…" : "Destroy range"}
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={confirmStop}
+        onOpenChange={setConfirmStop}
+        title={`Stop ${range.name}?`}
+        description="The running terraform, ansible, and ssh processes are stopped, and no retry or next step starts."
+      >
+        <p className="text-sm text-muted">
+          {range.state === "destroying"
+            ? "The range becomes destroy failed. Whatever was not removed yet stays until you destroy the range again."
+            : "The range becomes build failed. The infrastructure created so far stays. Update the range to provision it again, or destroy it."}
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setConfirmStop(false)}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={pending} onClick={() => void onStop()}>
+            <CircleStop className="h-4 w-4" />
+            {pending ? "Working…" : "Stop"}
           </Button>
         </div>
       </Modal>

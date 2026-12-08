@@ -7,12 +7,12 @@ from typing import Any, Literal, Optional
 from uuid import UUID
 
 from attack_range.application.guest_provisioner import SharedPeer
-from attack_range.application.range_store import RangeStore
+from attack_range.application.range_store import RangeNotFound, RangeStore
 from attack_range.domain.entities.common import Provider
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
-Action = Literal["build", "destroy", "update", "share", "unshare"]
+Action = Literal["build", "destroy", "update", "share", "unshare", "stop"]
 ConfigAction = Literal["added", "modified", "removed"]
 
 
@@ -54,7 +54,17 @@ class ProvisionOutputBoundary(abc.ABC):
 
 
 def record_failure(store: RangeStore, record: RangeRecord, failed: RangeState, message: str) -> RangeRecord:
-    """Move a range into a failed state and store it."""
+    """Move a range into a failed state and store it.
+
+    When another command moved the stored range on meanwhile, for example `stop` or
+    `destroy --force`, the stored range is kept and returned unchanged.
+    """
+    try:
+        current = store.get(record.id)
+    except RangeNotFound:
+        current = record
+    if current.state is not record.state:
+        return current
     record = record.transition(failed, message)
     store.update(record)
     return record

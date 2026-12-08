@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from uuid import UUID
 
+from attack_range_infrastructure.logs import LogFolder
 from attack_range_infrastructure.storage.home import AttackRangeHome
 
 
@@ -31,12 +32,17 @@ def stop_commands(directory: Path) -> None:
 
 
 class DirectoryCommandStopper:
-    """Stops commands running inside a range's home directory."""
+    """Stops commands running inside a range's home directory.
+
+    The running command logs are marked first, so the build, update, or share that owns
+    them does not retry the killed process or start the next one.
+    """
 
     def __init__(self, home: AttackRangeHome) -> None:
         self._home = home
 
     def stop(self, range_id: UUID) -> None:
+        LogFolder(self._home.range_logs_dir(range_id)).stop_running()
         stop_commands(self._home.range_dir(range_id))
 
 

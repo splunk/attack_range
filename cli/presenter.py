@@ -40,7 +40,7 @@ _THEME = Theme(
     }
 )
 
-_DONE = {"build": "built", "destroy": "destroyed", "update": "updated", "share": "shared", "unshare": "unshared"}
+_DONE = {"build": "built", "destroy": "destroyed", "update": "updated", "share": "shared", "unshare": "unshared", "stop": "stopped"}
 
 
 def _console(stderr: bool = False, width: Optional[int] = None) -> Console:

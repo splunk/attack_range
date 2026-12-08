@@ -12,6 +12,10 @@ class ProvisionerError(RuntimeError):
     """Raised when a provisioner cannot render or run its infrastructure code."""
 
 
+class CommandStopped(ProvisionerError):
+    """Raised instead of starting a command after `stop` was asked for the run it belongs to."""
+
+
 @dataclass(frozen=True)
 class ProvisionResult:
     """Outcome of one plan, apply, or destroy run."""
@@ -30,6 +34,10 @@ class ProvisionLog(ABC):
     @abstractmethod
     def line(self, text: str) -> None:
         """Show one line of tool output, without its line ending."""
+
+    def stop_requested(self) -> bool:
+        """True once the command run this log belongs to was stopped. No new command may start then."""
+        return False
 
 
 class NullProvisionLog(ProvisionLog):

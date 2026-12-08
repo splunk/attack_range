@@ -57,6 +57,7 @@ from api.service import (
     delete_image,
     destroy,
     discard_staged,
+    stop,
     get_range,
     initialize,
     list_image_logs,
@@ -300,6 +301,19 @@ def _routes() -> APIBlueprint:
         unless `keep_source` is true. The response is `202` while the range is `building`.
         """
         return unshare(path.range_id, body.name, body.keep_source, body.terraform)
+
+    @api.post("/ranges/<range_id>/stop", summary="Stop a running command", tags=[_RANGES],
+              responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})
+    def stop_range(path: RangePath):
+        """Stop the build, update, share, or destroy that is running for a range.
+
+        A range that is `building` or `wait_for_vpn` becomes `build_failed`, and a range that is
+        `destroying` becomes `destroy_failed`, with the error `stopped`. The running terraform,
+        ansible, and ssh processes are stopped, and the command starts no retry or next step.
+        The infrastructure created so far is kept: apply the documents again with an update, or destroy
+        the range.
+        """
+        return stop(path.range_id)
 
     @api.post("/ranges/<range_id>/destroy", summary="Destroy a range", tags=[_RANGES],
               responses={"202": DestroyAccepted, "400": ProvisionResponse, "404": ProvisionResponse})
