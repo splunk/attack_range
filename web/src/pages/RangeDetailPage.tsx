@@ -26,6 +26,7 @@ import { LogPanel } from "@/components/logs/LogPanel";
 import { PerimeterSection } from "@/components/perimeter/PerimeterSection";
 import { ServicesSection, serviceRows } from "@/components/ranges/ServicesSection";
 import { ConfigBrowser } from "@/components/ranges/ConfigBrowser";
+import { ProvisioningSection } from "@/components/ranges/ProvisioningSection";
 import { SharesSection } from "@/components/ranges/SharesSection";
 import { UpdateRangeDialog } from "@/components/ranges/UpdateRangeDialog";
 import { Button } from "@/components/ui/Button";
@@ -46,7 +47,7 @@ import { formatRelative, formatWhen } from "@/lib/format";
 import { ANYWHERE } from "@/lib/perimeter";
 import { chartColor, isPollingState, stateLabel } from "@/lib/states";
 
-type TabId = "overview" | "activity" | "configuration";
+type TabId = "overview" | "provisioning" | "activity" | "configuration";
 
 const DOT_COLOR: Record<string, string> = {
   slate: "bg-slate-400",
@@ -170,6 +171,10 @@ export function RangeDetailPage() {
   const live = isPollingState(range.state);
   const services = serviceRows(range.servers);
   const managed = range.managed_services ?? [];
+  const provisioning = range.provisioning ?? [];
+  const provisioningFailed = provisioning.filter((server) =>
+    ["failed", "not_started", "interrupted"].includes(server.status),
+  ).length;
 
   return (
     <Page
@@ -299,6 +304,16 @@ export function RangeDetailPage() {
       <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
         <TabList>
           <Tab value="overview">Overview</Tab>
+          {provisioning.length > 0 ? (
+            <Tab value="provisioning">
+              Provisioning
+              {provisioningFailed > 0 ? (
+                <span className="ml-1.5 rounded-full bg-rose-400/15 px-1.5 text-xs text-rose-200">{provisioningFailed}</span>
+              ) : (
+                <TabCount>{provisioning.length}</TabCount>
+              )}
+            </Tab>
+          ) : null}
           <Tab value="activity">
             Activity
             {live ? <LiveDot /> : range.history.length > 0 ? <TabCount>{range.history.length}</TabCount> : null}
@@ -355,6 +370,21 @@ export function RangeDetailPage() {
               ) : null}
             </aside>
           </div>
+        </TabPanel>
+
+        <TabPanel value="provisioning">
+          <ProvisioningSection
+            rangeId={range.id}
+            servers={provisioning}
+            error={range.provisioning_error}
+            canProvision={canShare}
+            needsVpn={hasGateway}
+            onStarted={(logId) => {
+              // Stay on this tab so the statuses change while the run goes on.
+              if (logId) setFollowLog(logId);
+              void reload();
+            }}
+          />
         </TabPanel>
 
         <TabPanel value="activity">

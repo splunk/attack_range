@@ -10,6 +10,7 @@ from attack_range.use_cases.stop import Stop
 from attack_range.use_cases.get_range import GetRange
 from attack_range.use_cases.list_ranges import ListRanges
 from attack_range.use_cases.prune_ranges import PruneRanges
+from attack_range.use_cases.reprovision import Reprovision
 from attack_range.use_cases.share import Share
 from attack_range.use_cases.update import Update
 from attack_range.use_cases.delete_image import DeleteUploadedImage
@@ -88,6 +89,15 @@ class Container(containers.DeclarativeContainer):
         documents=range_documents,
         store=range_store,
         provisioner=provisioner,
+        guests=guests,
+        operator=operator,
+        services=services,
+    )
+    reprovision_factory = providers.Factory(
+        Reprovision,
+        output_boundary=output_boundary,
+        documents=range_documents,
+        store=range_store,
         guests=guests,
         operator=operator,
         services=services,

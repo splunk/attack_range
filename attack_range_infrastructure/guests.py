@@ -27,10 +27,17 @@ from attack_range.application.cyber_range import CyberRange
 from attack_range.application.guest_provisioner import GatewayConfig, GuestProvisioner, PeerRequest, SharedPeer
 from attack_range.application.operator import NullOperator, Operator
 from attack_range.application.provisioner import NullProvisionLog, ProvisionLog, ProvisionerError
+from attack_range.application.provisioning_results import RoleResult, ServerProvisioning
 from attack_range.domain.entities.server import AnsibleStep, Server
 from attack_range_infrastructure.ansible_config import ansible_cfg
 from attack_range_infrastructure.command import stop_requested, stream_command
 from attack_range_infrastructure.keys import PRIVATE_KEY
+from attack_range_infrastructure.provisioning_record import (
+    ProvisioningRecord,
+    now,
+    roles_from_results,
+    short_error,
+)
 from attack_range_infrastructure.storage.home import AttackRangeHome
 from attack_range_infrastructure.terraform.wireguard import (
     CLIENT_NAME,
@@ -50,6 +57,9 @@ RETRY_PAUSE = 10
 SSH_OPTIONS = "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"
 OUTPUTS_DIR = "outputs"
 """Folder under `ansible/` where each server's published `ar_outputs` are stored."""
+RESULTS_DIR = "results"
+"""Folder under `ansible/` where the results callback writes each server's role results."""
+RESULTS_ENV = "ATTACK_RANGE_RESULTS_DIR"
 BUNDLED_ROLES = Path(__file__).resolve().parent / "config" / "roles"
 # Homebrew installs GNU tar as gtar. Ansible unarchive rejects macOS BSD tar.
 _GNU_TAR_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
@@ -231,11 +241,40 @@ class AnsibleGuestProvisioner(GuestProvisioner):
             return False
 
     def provision_servers(self, cyber_range: CyberRange, addresses: dict[str, str]) -> None:
+        """Run the plays of the servers in `addresses` and record each one in `provisioning.yaml`."""
         servers = [server for server in cyber_range.servers if server.metadata.name in addresses]
         if not servers:
             return
         if cyber_range.id is None:
             raise ProvisionerError(f"cyber range '{cyber_range.name}' has no id")
+        record = ProvisioningRecord(self.home.provisioning_file(cyber_range.id))
+        started = now()
+        record.put(*(
+            ServerProvisioning(
+                server=server.metadata.name,
+                status="pending",
+                started_at=started,
+                roles=tuple(RoleResult(role=role, status="not_run") for role in _declared_roles(server)),
+            )
+            for server in servers
+        ))
+        try:
+            self._provision_servers(cyber_range, servers, addresses, record)
+        except BaseException as error:
+            _settle(record, [server.metadata.name for server in servers], error)
+            raise
+
+    def provisioning(self, range_id: UUID) -> dict[str, ServerProvisioning]:
+        return ProvisioningRecord(self.home.provisioning_file(range_id)).load()
+
+    def _provision_servers(
+        self,
+        cyber_range: CyberRange,
+        servers: list[Server],
+        addresses: dict[str, str],
+        record: ProvisioningRecord,
+    ) -> None:
+        assert cyber_range.id is not None
         key = self._key(cyber_range)
         directory = self.home.range_dir(cyber_range.id) / "ansible"
         directory.mkdir(parents=True, exist_ok=True)
@@ -244,6 +283,7 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         steps = _role_steps(servers)
         outputs = directory / OUTPUTS_DIR
         outputs.mkdir(exist_ok=True)
+        (directory / RESULTS_DIR).mkdir(exist_ok=True)
         for server in servers:
             (outputs / f"{server.metadata.name}.json").unlink(missing_ok=True)
         _write_server_play(directory, servers, addresses, key)
@@ -259,14 +299,48 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         names = [server.metadata.name for server in servers]
         after = {server.metadata.name: _follows(server) for server in servers}
         _check_follows(after, {server.metadata.name for server in cyber_range.servers})
-        if len(names) == 1:
-            self._play(
+        if len(servers) == 1:
+            self._play_server(
                 directory,
+                servers[0],
                 ["ansible-playbook", "-i", "inventory.yml", "provision.yml"],
                 "ansible-playbook servers",
+                record,
             )
             return
-        self._provision_together(directory, names, after)
+        self._provision_together(directory, {server.metadata.name: server for server in servers}, names, after, record)
+
+    def _play_server(
+        self,
+        directory: Path,
+        server: Server,
+        command: list[str],
+        title: str,
+        record: ProvisioningRecord,
+        log: ProvisionLog | None = None,
+    ) -> None:
+        """Run one server's play and record its outcome and the result of each of its roles."""
+        name = server.metadata.name
+        results = directory / RESULTS_DIR / f"{name}.json"
+        results.unlink(missing_ok=True)
+        declared = _declared_roles(server)
+        record.change(name, status="running", started_at=now())
+        attempts = _Attempts()
+        try:
+            self._play(directory, command, title, log, attempts)
+        except BaseException as error:
+            roles, play_error = roles_from_results(declared, results)
+            record.change(
+                name,
+                status="failed",
+                finished_at=now(),
+                attempts=attempts.count,
+                roles=roles,
+                error=_failure(roles, play_error, error),
+            )
+            raise
+        roles, _ = roles_from_results(declared, results)
+        record.change(name, status="succeeded", finished_at=now(), attempts=attempts.count, roles=roles, error=None)
 
     def server_outputs(self, cyber_range: CyberRange) -> dict[str, dict[str, Any]]:
         """Read `ansible/outputs/<server>.json`, written by the play of each server that lists outputs."""
@@ -368,7 +442,14 @@ class AnsibleGuestProvisioner(GuestProvisioner):
                 continue
             raise ProvisionerError(f"could not provision the wireguard gateway: {detail}")
 
-    def _provision_together(self, directory: Path, names: list[str], after: dict[str, list[str]]) -> None:
+    def _provision_together(
+        self,
+        directory: Path,
+        servers: dict[str, Server],
+        names: list[str],
+        after: dict[str, list[str]],
+        record: ProvisioningRecord,
+    ) -> None:
         """Run one playbook per server. Independent servers run together.
 
         A server listed in `after` starts once the servers it follows have succeeded.
@@ -387,9 +468,9 @@ class AnsibleGuestProvisioner(GuestProvisioner):
                 if any(dep in failed for dep in deps):
                     failed.add(name)
                     blocker = next(dep for dep in deps if dep in failed)
-                    errors.append(ProvisionerError(
-                        f"ansible-playbook {name} did not start because {blocker} failed"
-                    ))
+                    message = f"ansible-playbook {name} did not start because {blocker} failed"
+                    record.change(name, status="not_started", finished_at=now(), error=message)
+                    errors.append(ProvisionerError(message))
                     continue
                 if all(dep in done for dep in deps):
                     ready.append(name)
@@ -397,11 +478,12 @@ class AnsibleGuestProvisioner(GuestProvisioner):
                     waiting.append(name)
             if not ready:
                 if waiting:
-                    errors.append(ProvisionerError(
-                        f"provisioning order has a cycle among {', '.join(waiting)}"
-                    ))
+                    message = f"provisioning order has a cycle among {', '.join(waiting)}"
+                    for name in waiting:
+                        record.change(name, status="not_started", finished_at=now(), error=message)
+                    errors.append(ProvisionerError(message))
                 break
-            for name, error in self._provision_wave(directory, ready).items():
+            for name, error in self._provision_wave(directory, [servers[name] for name in ready], record).items():
                 failed.add(name)
                 errors.append(error)
             done.update(name for name in ready if name not in failed)
@@ -409,35 +491,47 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         if errors:
             raise ProvisionerError("\n".join(str(error) for error in errors))
 
-    def _provision_wave(self, directory: Path, names: list[str]) -> dict[str, BaseException]:
+    def _provision_wave(
+        self, directory: Path, servers: list[Server], record: ProvisioningRecord
+    ) -> dict[str, BaseException]:
         """Run these plays at the same time. Return the failures, keyed by server name."""
         errors: dict[str, BaseException] = {}
         errors_lock = threading.Lock()
 
-        def run(name: str) -> None:
+        def run(server: Server) -> None:
+            name = server.metadata.name
             try:
-                self._play(
+                self._play_server(
                     directory,
+                    server,
                     ["ansible-playbook", "-i", "inventory.yml", "provision.yml", "--limit", name],
                     f"ansible-playbook {name}",
+                    record,
                     log=_PrefixedLog(self.log, name),
                 )
             except Exception as error:
                 with errors_lock:
                     errors[name] = error
 
-        with ThreadPoolExecutor(max_workers=len(names)) as pool:
-            futures = [pool.submit(run, name) for name in names]
+        with ThreadPoolExecutor(max_workers=len(servers)) as pool:
+            futures = [pool.submit(run, server) for server in servers]
             for future in futures:
                 future.result()
         return errors
 
     def _play(
-        self, directory: Path, command: list[str], title: str, log: ProvisionLog | None = None
+        self,
+        directory: Path,
+        command: list[str],
+        title: str,
+        log: ProvisionLog | None = None,
+        attempts: "_Attempts | None" = None,
     ) -> None:
         """Run one command up to `ATTEMPTS` times. Raise when every attempt fails."""
         detail = ""
         for attempt in range(ATTEMPTS):
+            if attempts is not None:
+                attempts.count += 1
             label = title if attempt == 0 else f"{title} (retry {attempt})"
             completed = self._run(directory, command, label, log)
             if completed.returncode == 0:
@@ -458,6 +552,7 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         # Ansible writes each line and leaves the flush to the terminal. A pipe
         # keeps those lines until the buffer fills.
         environment["PYTHONUNBUFFERED"] = "1"
+        environment[RESULTS_ENV] = str(directory / RESULTS_DIR)
         if self._gnu_tar_dir:
             path = environment.get("PATH", "")
             if self._gnu_tar_dir not in path.split(os.pathsep):
@@ -468,6 +563,47 @@ class AnsibleGuestProvisioner(GuestProvisioner):
             return stream_command(command, directory, sink, environment)
         except FileNotFoundError as error:
             raise ProvisionerError(f"{command[0]} is required to provision guests") from error
+
+
+@dataclasses.dataclass
+class _Attempts:
+    """How many times a play ran."""
+
+    count: int = 0
+
+
+def _declared_roles(server: Server) -> list[str]:
+    return [step.role for step in server.spec.provisioning if isinstance(step, AnsibleStep)]
+
+
+def _failure(roles: tuple[RoleResult, ...], play_error: str | None, error: BaseException) -> str:
+    """Why a server failed: the failed role and task when the callback saw them, else the play output."""
+    for role in roles:
+        if role.status == "failed":
+            task = f" / {role.failed_task}" if role.failed_task else ""
+            return short_error(f"{role.role}{task}: {role.error or 'failed'}")
+    if play_error:
+        return short_error(play_error)
+    if isinstance(error, KeyboardInterrupt):
+        return "interrupted"
+    return short_error(str(error) or type(error).__name__)
+
+
+def _settle(record: ProvisioningRecord, names: list[str], error: BaseException) -> None:
+    """After a run stopped, leave no selected server pending or running."""
+    try:
+        current = record.load()
+    except ProvisionerError:
+        return
+    reason = "interrupted" if isinstance(error, KeyboardInterrupt) else short_error(str(error) or type(error).__name__)
+    for name in names:
+        entry = current.get(name)
+        if entry is None or entry.finished:
+            continue
+        if entry.status == "pending":
+            record.change(name, status="not_started", finished_at=now(), error=f"provisioning stopped before this server started: {reason}")
+        else:
+            record.change(name, status="failed", finished_at=now(), error=reason)
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -728,7 +864,7 @@ def _write_server_play(directory: Path, servers: list[Server], addresses: dict[s
         all_group["children"] = children
     inventory = {"all": all_group}
     (directory / "ansible.cfg").write_text(
-        ansible_cfg(directory / "roles", directory / "collections")
+        ansible_cfg(directory / "roles", directory / "collections", record_results=True)
     )
     (directory / "inventory.yml").write_text(yaml.safe_dump(inventory, sort_keys=False))
     play = directory / "provision.yml"

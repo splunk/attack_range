@@ -1,5 +1,5 @@
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -40,7 +40,7 @@ _THEME = Theme(
     }
 )
 
-_DONE = {"build": "built", "destroy": "destroyed", "update": "updated", "share": "shared", "unshare": "unshared", "stop": "stopped"}
+_DONE = {"build": "built", "destroy": "destroyed", "update": "updated", "share": "shared", "unshare": "unshared", "stop": "stopped", "provision": "provisioned"}
 
 
 def _console(stderr: bool = False, width: Optional[int] = None) -> Console:
@@ -249,6 +249,7 @@ class CliGetPresenter(GetRangeOutputBoundary):
             _print_network(self._out, dto.cyber_range)
             _print_range_servers(self._out, dto.cyber_range, record)
             _print_range_services(self._out, dto.cyber_range, record)
+        _print_provisioning(self._out, dto)
         _print_files(self._out, dto.files)
         _print_history(self._out, record)
 
@@ -472,6 +473,41 @@ def _print_files(console: Console, files: tuple[Path, ...]) -> None:
     console.print(f"[field]files[/]  {escape(str(root))}")
     for path in files:
         console.print(f"  {escape(str(path.relative_to(root)))}")
+
+
+_PROVISIONING_STYLE = {"succeeded": "ok", "failed": "error", "not_started": "error"}
+
+
+def _iso_when(moment: str) -> str:
+    try:
+        return _when(datetime.fromisoformat(moment))
+    except ValueError:
+        return moment
+
+
+def _print_provisioning(console: Console, dto: GetRangeOutputDto) -> None:
+    """The last provisioning run of each server and how each of its roles ended."""
+    if dto.provisioning_error:
+        console.print()
+        console.print(f"[field]provisioning[/]  [error]{escape(dto.provisioning_error)}[/]")
+        return
+    if not dto.provisioning:
+        return
+    console.print()
+    console.print("[field]provisioning[/]")
+    for name, entry in dto.provisioning.items():
+        style = _PROVISIONING_STYLE.get(entry.status)
+        status = f"[{style}]{entry.status}[/]" if style else entry.status
+        when = _iso_when(entry.finished_at or entry.started_at)
+        attempts = f"  [summary]{entry.attempts} attempts[/]" if entry.attempts > 1 else ""
+        console.print(f"  [path]{escape(name)}[/]  {status}  {when}{attempts}")
+        for role in entry.roles:
+            role_style = _PROVISIONING_STYLE.get(role.status)
+            role_status = f"[{role_style}]{role.status}[/]" if role_style else f"[summary]{role.status}[/]"
+            counts = f"  [summary]ok={role.ok} changed={role.changed}[/]" if role.status != "not_run" else ""
+            console.print(f"    {escape(role.role)}  {role_status}{counts}")
+        if entry.error:
+            console.print(f"    [error]{escape(entry.error.splitlines()[-1] if entry.error else '')}[/]")
 
 
 def _print_history(console: Console, record: RangeRecord) -> None:

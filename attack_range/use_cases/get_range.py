@@ -11,6 +11,7 @@ from attr import define, field as attr_field
 from attack_range.application.cyber_range import CyberRange, CyberRangeError
 from attack_range.application.guest_provisioner import GuestProvisioner, NullGuestProvisioner, SharedPeer
 from attack_range.application.provisioner import ProvisionerError
+from attack_range.application.provisioning_results import ServerProvisioning
 from attack_range.application.range_documents import RangeDocuments
 from attack_range.application.range_store import RangeNotFound, RangeStore
 from attack_range.domain.entities.range_record import RangeRecord
@@ -34,6 +35,10 @@ class GetRangeOutputDto:
     """YAML documents and user-data files stored for the range."""
     shares: tuple[SharedPeer, ...] = field(default_factory=tuple)
     """People the range is shared with, each with their own WireGuard peer."""
+    provisioning: dict[str, ServerProvisioning] = field(default_factory=dict)
+    """The last provisioning run of each server, keyed by server name."""
+    provisioning_error: Optional[str] = None
+    """Set when the stored provisioning results cannot be read."""
 
 
 class GetRangeOutputBoundary(abc.ABC):
@@ -68,17 +73,23 @@ class GetRange:
             shares = tuple(self._guests.peers(record.id))
         except ProvisionerError:
             shares = ()
+        provisioning: dict[str, ServerProvisioning] = {}
+        provisioning_error = None
+        try:
+            provisioning = self._guests.provisioning(record.id)
+        except ProvisionerError as error:
+            provisioning_error = str(error)
         try:
             cyber_range = self._documents.load(record.id, record.provider)
         except (CyberRangeError, OSError, ValueError) as error:
             self._output_boundary.present(GetRangeOutputDto(
                 success=True, range_id=record.id, record=record, documents_error=str(error), files=files,
-                shares=shares,
+                shares=shares, provisioning=provisioning, provisioning_error=provisioning_error,
             ))
             return
         self._output_boundary.present(GetRangeOutputDto(
             success=True, range_id=record.id, record=record, cyber_range=cyber_range, files=files,
-            shares=shares,
+            shares=shares, provisioning=provisioning, provisioning_error=provisioning_error,
         ))
 
     def _files(self, range_id: UUID) -> tuple[Path, ...]:

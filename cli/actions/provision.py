@@ -8,6 +8,7 @@ from attack_range.domain.entities.common import Provider
 from attack_range.application.overrides import DeployOverrides
 from attack_range.use_cases.build import BuildInputDto
 from attack_range.use_cases.destroy import DestroyInputDto
+from attack_range.use_cases.reprovision import ReprovisionInputDto
 from attack_range.use_cases.stop import StopInputDto
 from attack_range.use_cases.share import ShareInputDto, ShareRequest, UnshareInputDto
 from attack_range.use_cases.update import UpdateInputDto
@@ -90,6 +91,16 @@ def _share(container: Container, requested: ShareRequest) -> int:
     if prepared is not None:
         action = "share" if isinstance(requested, ShareInputDto) else "unshare"
         run_range_command(container, prepared.record, action, lambda: use_case.finish(prepared))
+    return _exit_code(container)
+
+
+def provision_action(range_id: UUID, servers: tuple[str, ...]) -> int:
+    """Run the Ansible roles of `servers` again, with the range's infrastructure as it is."""
+    container = _container("terraform")
+    use_case = container.reprovision_factory()
+    prepared = use_case.begin(ReprovisionInputDto(range_id=range_id, servers=servers))
+    if prepared is not None:
+        run_range_command(container, prepared.record, "provision", lambda: use_case.finish(prepared))
     return _exit_code(container)
 
 

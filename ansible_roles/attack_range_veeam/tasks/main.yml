@@ -73,6 +73,10 @@
     AR_VEEAM_PASSWORD: "{{ ar_veeam_password }}"
   register: _veeam_configure
   changed_when: "'CHANGED' in _veeam_configure.stdout"
+  # Waiting for the agents takes minutes. Async polls with short requests, so a WinRM
+  # connection that drops while idle cannot leave the play waiting for a lost reply.
+  async: 2700
+  poll: 15
   retries: 5
   delay: 120
   until: _veeam_configure is succeeded

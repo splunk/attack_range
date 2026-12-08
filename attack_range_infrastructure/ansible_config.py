@@ -3,8 +3,18 @@
 from pathlib import Path
 
 
-def ansible_cfg(roles_path: Path, collections_path: Path | None = None) -> str:
+RESULTS_CALLBACK = "attack_range_results"
+CALLBACK_PLUGINS = Path(__file__).resolve().parent / "config" / "callback_plugins"
+"""Folder of the callback that records the result of each role."""
+
+
+def ansible_cfg(
+    roles_path: Path, collections_path: Path | None = None, *, record_results: bool = False
+) -> str:
     """Return ansible.cfg for one play.
+
+    `record_results` enables the callback that writes each host's role results to the
+    folder in ATTACK_RANGE_RESULTS_DIR.
 
     Each task opens its own SSH connection and does not allocate a TTY. A shared
     ControlMaster with a forced TTY stays open after the remote command exits, so
@@ -23,6 +33,9 @@ def ansible_cfg(roles_path: Path, collections_path: Path | None = None) -> str:
     ]
     if collections_path is not None:
         lines.append(f"collections_path = {collections_path}")
+    if record_results:
+        lines.append(f"callback_plugins = {CALLBACK_PLUGINS}")
+        lines.append(f"callbacks_enabled = {RESULTS_CALLBACK}")
     lines.extend([
         "",
         "[ssh_connection]",

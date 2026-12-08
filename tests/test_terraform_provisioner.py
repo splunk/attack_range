@@ -14,11 +14,22 @@ import yaml
 from attack_range.application.provisioner import ProvisionLog, Provisioner, ProvisionerError
 from attack_range_infrastructure.guests import AnsibleGuestProvisioner
 from attack_range_infrastructure.keys import RangeKeyPair
+from attack_range_infrastructure.provisioning_record import ProvisioningRecord
 from attack_range_infrastructure.storage import AttackRangeHome
 from attack_range_infrastructure.storage.file_cyber_range_repository import FileCyberRangeRepository
 from attack_range_infrastructure.terraform import LocalBackend, TerraformBackend, TerraformProvisioner
 from attack_range_infrastructure.terraform.provisioner import CONFIG_FILE, PLAN_FILE
 from conftest import REPO, edit, load_cyber_range, registered
+
+
+def _bare_servers(*names: str) -> dict:
+    """Stand-ins with a name and no provisioning steps, for tests of the provisioning order."""
+    from types import SimpleNamespace
+
+    return {
+        name: SimpleNamespace(metadata=SimpleNamespace(name=name), spec=SimpleNamespace(provisioning=[]))
+        for name in names
+    }
 
 
 class FakeBackend(TerraformBackend):
@@ -345,7 +356,7 @@ def test_a_following_server_starts_after_its_dependency(home: AttackRangeHome, t
     lock = threading.Lock()
 
     class Recording(AnsibleGuestProvisioner):
-        def _play(self, directory: Path, command: list[str], title: str, log: Optional[ProvisionLog] = None) -> None:
+        def _play(self, directory: Path, command: list[str], title: str, log: Optional[ProvisionLog] = None, attempts=None) -> None:
             with lock:
                 started.append((title, time.monotonic()))
             if title.endswith("fmc"):
@@ -353,8 +364,10 @@ def test_a_following_server_starts_after_its_dependency(home: AttackRangeHome, t
 
     Recording(home)._provision_together(
         tmp_path,
+        _bare_servers("splunk", "fmc", "win"),
         ["splunk", "fmc", "win"],
         {"splunk": [], "fmc": [], "win": ["fmc"]},
+        ProvisioningRecord(tmp_path / "provisioning.yaml"),
     )
 
     stamps = {title.removeprefix("ansible-playbook "): stamp for title, stamp in started}
@@ -368,7 +381,7 @@ def test_a_following_server_does_not_start_when_its_dependency_fails(
     started: list[str] = []
 
     class Recording(AnsibleGuestProvisioner):
-        def _play(self, directory: Path, command: list[str], title: str, log: Optional[ProvisionLog] = None) -> None:
+        def _play(self, directory: Path, command: list[str], title: str, log: Optional[ProvisionLog] = None, attempts=None) -> None:
             if title.endswith("fmc"):
                 raise ProvisionerError("ansible-playbook fmc failed: deploy")
             started.append(title)
@@ -376,8 +389,10 @@ def test_a_following_server_does_not_start_when_its_dependency_fails(
     with pytest.raises(ProvisionerError, match="ansible-playbook win did not start because fmc failed"):
         Recording(home)._provision_together(
             tmp_path,
+            _bare_servers("splunk", "fmc", "win"),
             ["splunk", "fmc", "win"],
             {"splunk": [], "fmc": [], "win": ["fmc"]},
+            ProvisioningRecord(tmp_path / "provisioning.yaml"),
         )
 
     assert started == ["ansible-playbook splunk"]

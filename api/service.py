@@ -1,5 +1,6 @@
 """Run the attack-range commands and return their results as JSON."""
 
+import dataclasses
 import hashlib
 import hmac
 import os
@@ -20,7 +21,7 @@ from attack_range.application.images import ImageCatalogError, PublishedImage
 from attack_range.application.overrides import OverrideError, parse_field_override
 from attack_range.domain.entities.common import Provider, RangeNameError, checked_range_name
 from attack_range.domain.entities.range_record import RangeRecord
-from attack_range.domain.entities.server import DEFAULT_PORTS, Service
+from attack_range.domain.entities.server import DEFAULT_PORTS, AnsibleStep, Service
 from attack_range.application.range_store import RangeNotFound
 from attack_range.domain.value_objects.range_state import RangeState
 from attack_range.use_cases.build import BuildInputDto
@@ -31,6 +32,7 @@ from attack_range.use_cases.list_images import ListUploadedImagesOutputDto
 from attack_range.use_cases.list_ranges import ListRangesInputDto, ListRangesOutputDto
 from attack_range.use_cases.provision import ProvisionOutputDto
 from attack_range.use_cases.prune_ranges import PruneRangesInputDto
+from attack_range.use_cases.reprovision import ReprovisionInputDto
 from attack_range.use_cases.stop import StopInputDto
 from attack_range.use_cases.share import ShareError, ShareInputDto, ShareRequest, UnshareInputDto, parse_source
 from attack_range.use_cases.update import UpdateInputDto
@@ -412,6 +414,31 @@ def _start_share(session: CommandSession, requested: ShareRequest) -> tuple[dict
     return _accepted(prepared.record, log_path, action)
 
 
+def reprovision(range_id: UUID, servers: list[str]) -> tuple[dict[str, Any], int]:
+    """Start running the Ansible roles of `servers` again.
+
+    A range behind a WireGuard gateway is refused with 409 while the tunnel is down, as
+    `continue` is, instead of failing the range once the run starts.
+    """
+    names = tuple(dict.fromkeys(name.strip() for name in servers))
+    if not names or any(not name for name in names):
+        raise ApiError("expected server names", 400)
+    session = CommandSession()
+    try:
+        record = session.container.range_store().get(range_id)
+    except RangeNotFound as error:
+        raise ApiError(str(error), 404) from error
+    wireguard = record.outputs.get("wireguard")
+    if isinstance(wireguard, dict) and wireguard.get("public_ip") and not _vpn_is_up(session, record):
+        raise ApiError("WireGuard is not connected. Enable the tunnel, then provision again.", 409)
+    use_case = session.container.reprovision_factory()
+    prepared = use_case.begin(ReprovisionInputDto(range_id=range_id, servers=names))
+    if prepared is None:
+        return _provision(session)
+    log_path = _start_range_command(session, prepared.record, "provision", lambda: use_case.finish(prepared))
+    return _accepted(prepared.record, log_path, "provision")
+
+
 def destroy(range_id: UUID, terraform: str, force: bool = False) -> tuple[dict[str, Any], int]:
     """Store the range as destroying and remove its infrastructure in the background.
 
@@ -710,11 +737,73 @@ def _detail(got: GetRangeOutputDto) -> dict[str, Any]:
     detail["network"] = None
     detail["servers"] = []
     detail["managed_services"] = []
+    detail["provisioning"] = _provisioning(got)
+    detail["provisioning_error"] = got.provisioning_error
     if got.cyber_range is not None:
         detail["network"] = _network(got.cyber_range)
         detail["servers"] = _servers(got.cyber_range, got.record.outputs)
         detail["managed_services"] = _managed_services(got.cyber_range, got.record.outputs)
     return detail
+
+
+def _provisioning(got: GetRangeOutputDto) -> list[dict[str, Any]]:
+    """Each server that declares Ansible roles, with its last provisioning run.
+
+    A server never provisioned since results are recorded is `never`. A server left `pending`
+    or `running` by a run that is no longer building is `interrupted`.
+    """
+    assert got.record is not None
+    building = got.record.state is RangeState.BUILDING
+    published = got.record.outputs.get("servers")
+    published = published if isinstance(published, dict) else {}
+    declared: dict[str, list[str]] = {}
+    if got.cyber_range is not None:
+        for server in got.cyber_range.servers:
+            roles = [step.role for step in server.spec.provisioning if isinstance(step, AnsibleStep)]
+            if roles:
+                declared[server.metadata.name] = roles
+    names = list(declared) + [name for name in got.provisioning if name not in declared]
+    views = []
+    for name in names:
+        entry = got.provisioning.get(name)
+        address = published.get(name)
+        can_provision = (
+            name in declared
+            and isinstance(address, dict)
+            and isinstance(address.get("private_ip"), str)
+            and bool(address.get("private_ip"))
+        )
+        if entry is None:
+            views.append({
+                "server": name,
+                "status": "never",
+                "started_at": None,
+                "finished_at": None,
+                "attempts": 0,
+                "error": None,
+                "roles": [{"role": role, "status": "not_run"} for role in declared.get(name, [])],
+                "can_provision": can_provision,
+            })
+            continue
+        status: str = entry.status
+        error = entry.error
+        if not building and status in ("pending", "running"):
+            status = "interrupted"
+            error = error or "the run ended before this server finished"
+        views.append({
+            "server": name,
+            "status": status,
+            "started_at": entry.started_at,
+            "finished_at": entry.finished_at,
+            "attempts": entry.attempts,
+            "error": error,
+            "roles": [
+                {key: value for key, value in dataclasses.asdict(role).items() if value is not None}
+                for role in entry.roles
+            ],
+            "can_provision": can_provision,
+        })
+    return views
 
 
 def _network(cyber_range: CyberRange) -> dict[str, Any]:

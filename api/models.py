@@ -259,9 +259,9 @@ class BuildAccepted(BaseModel):
 
 
 class UpdateAccepted(BaseModel):
-    """An update, share, or unshare that has started. Poll GET /ranges/{range_id} for the later state."""
+    """An update, share, unshare, or provision that has started. Poll GET /ranges/{range_id} for the later state."""
 
-    action: Literal["update", "share", "unshare"] = "update"
+    action: Literal["update", "share", "unshare", "provision"] = "update"
     range_id: str
     name: str
     provider: str
@@ -384,6 +384,40 @@ class ShareView(BaseModel):
     config: str | None = Field(None, description="Their WireGuard client configuration, holding their private key")
 
 
+class ProvisionBody(BaseModel):
+    """Servers whose Ansible roles run again."""
+
+    servers: list[str] = Field(min_length=1, description="Server names, as listed in the range's provisioning")
+
+
+class RoleResultView(BaseModel):
+    """How one Ansible role of a server ended in its last provisioning run."""
+
+    role: str
+    status: Literal["succeeded", "failed", "not_run"]
+    ok: int = Field(0, description="Tasks that ran without changing anything")
+    changed: int = Field(0, description="Tasks that changed the server")
+    failed: int = 0
+    skipped: int = 0
+    error: str | None = None
+    failed_task: str | None = None
+
+
+class ServerProvisioningView(BaseModel):
+    """The last provisioning run of a server that declares Ansible roles."""
+
+    server: str
+    status: Literal["never", "pending", "running", "succeeded", "failed", "not_started", "interrupted"] = Field(
+        description="never: not provisioned since results are recorded. interrupted: the run ended without a result"
+    )
+    started_at: str | None = None
+    finished_at: str | None = None
+    attempts: int = Field(0, description="Times the play ran. A failed play is tried again")
+    error: str | None = None
+    roles: list[RoleResultView] = Field(default_factory=list)
+    can_provision: bool = Field(description="The server has an address, so its roles can run again")
+
+
 class RangeDetail(RangeSummary):
     """One range, as `attack-range get` prints it."""
 
@@ -403,6 +437,10 @@ class RangeDetail(RangeSummary):
     shares: list[ShareView] = Field(
         default_factory=list, description="People the range is shared with, each with their own WireGuard configuration"
     )
+    provisioning: list[ServerProvisioningView] = Field(
+        default_factory=list, description="Servers with Ansible roles and how their last provisioning ended"
+    )
+    provisioning_error: str | None = Field(None, description="Set when the stored provisioning results cannot be read")
 
 
 class UploadBody(BaseModel):

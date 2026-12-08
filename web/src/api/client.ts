@@ -272,6 +272,11 @@ export async function updateRemove(
   return update(`/ranges/${rangeId}/remove`, { files, terraform });
 }
 
+/** Run the Ansible roles of `servers` again. Documents and infrastructure stay as they are. */
+export async function provisionServers(rangeId: string, servers: string[]): Promise<UpdateAccepted | ProvisionResult> {
+  return update(`/ranges/${rangeId}/provision`, { servers });
+}
+
 export async function listImages(): Promise<ImageListResponse> {
   const result = await request<ImageListResponse>("/images");
   if (result.data && Array.isArray(result.data.images)) return result.data;
@@ -336,7 +341,7 @@ async function update(path: string, body: unknown): Promise<UpdateAccepted | Pro
 }
 
 function isUpdateAccepted(value: unknown): value is UpdateAccepted {
-  const actions: unknown[] = ["update", "share", "unshare"];
+  const actions: unknown[] = ["update", "share", "unshare", "provision"];
   return isRecord(value) && actions.includes(value.action) && typeof value.state === "string" && !("success" in value);
 }
 

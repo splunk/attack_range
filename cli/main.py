@@ -15,6 +15,7 @@ from cli.actions.upload import upload_azure_action, upload_delete_action, upload
 from cli.actions.provision import (
     build_action,
     destroy_action,
+    provision_action,
     share_action,
     stop_action,
     unshare_action,
@@ -118,6 +119,15 @@ def main(argv: list[str] | None = None) -> None:
     )
     _terraform_argument(unshare)
 
+    provision = actions.add_parser(
+        "provision",
+        help="Run the Ansible roles of chosen servers again, without changing the infrastructure",
+    )
+    provision.add_argument("range_id", type=UUID, metavar="RANGE_ID", help="Id of the range, as shown by list")
+    provision.add_argument(
+        "servers", nargs="+", metavar="SERVER", help="Servers to provision, as shown by get"
+    )
+
     stop = actions.add_parser(
         "stop",
         help="Stop a running build, update, share, or destroy and keep the infrastructure it created so far",
@@ -182,6 +192,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(share_action(args.range_id, args.name, args.source, args.terraform))
     if args.action == "unshare":
         sys.exit(unshare_action(args.range_id, args.name, args.keep_source, args.terraform))
+    if args.action == "provision":
+        sys.exit(provision_action(args.range_id, tuple(dict.fromkeys(args.servers))))
     if args.action == "stop":
         sys.exit(stop_action(args.range_id))
     if args.action == "destroy":

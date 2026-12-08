@@ -61,6 +61,10 @@ class AttackRangeHome:
     def record_file(self, range_id: UUID) -> Path:
         return self.range_dir(range_id) / "range.yaml"
 
+    def provisioning_file(self, range_id: UUID) -> Path:
+        """The last provisioning run of each server: status, attempts, and the result of each role."""
+        return self.range_dir(range_id) / "provisioning.yaml"
+
     def documents_dir(self, range_id: UUID) -> Path:
         return self.range_dir(range_id) / "documents"
 

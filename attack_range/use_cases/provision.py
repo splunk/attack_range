@@ -12,7 +12,7 @@ from attack_range.domain.entities.common import Provider
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
-Action = Literal["build", "destroy", "update", "share", "unshare", "stop"]
+Action = Literal["build", "destroy", "update", "share", "unshare", "stop", "provision"]
 ConfigAction = Literal["added", "modified", "removed"]
 
 

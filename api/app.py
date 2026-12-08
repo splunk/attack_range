@@ -42,6 +42,7 @@ from api.models import (
     TemplatePath,
     TemplateSummary,
     TerraformQuery,
+    ProvisionBody,
     UpdateAccepted,
     UpdateAddBody,
     UpdateChangeBody,
@@ -76,6 +77,7 @@ from api.service import (
     staged_status,
     start_staged,
     unshare,
+    reprovision,
     update_add,
     update_change,
     update_remove,
@@ -301,6 +303,17 @@ def _routes() -> APIBlueprint:
         unless `keep_source` is true. The response is `202` while the range is `building`.
         """
         return unshare(path.range_id, body.name, body.keep_source, body.terraform)
+
+    @api.post("/ranges/<range_id>/provision", summary="Provision servers again", tags=[_RANGES],
+              responses={"202": UpdateAccepted, "400": ProvisionResponse, "404": ProvisionResponse, "409": ErrorResponse})
+    def provision_servers(path: RangePath, body: ProvisionBody):
+        """Run the Ansible roles of the named servers again. Documents and infrastructure stay as they are.
+
+        The range must be `built` or `build_failed`, and on AWS and Azure the WireGuard tunnel must be up.
+        The response is `202` while the range is `building`. Poll `GET /ranges/{range_id}` for `built` or
+        `build_failed`. Its `provisioning` shows how each server and role ended.
+        """
+        return reprovision(path.range_id, body.servers)
 
     @api.post("/ranges/<range_id>/stop", summary="Stop a running command", tags=[_RANGES],
               responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})

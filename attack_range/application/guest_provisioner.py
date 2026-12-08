@@ -8,6 +8,7 @@ from uuid import UUID
 
 from .cyber_range import CyberRange
 from .provisioner import ProvisionerError
+from .provisioning_results import ServerProvisioning
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,10 @@ class GuestProvisioner(ABC):
 
     def server_outputs(self, cyber_range: CyberRange) -> dict[str, dict[str, Any]]:
         """Values each server's provisioning published in its `ar_outputs` fact, keyed by server name."""
+        return {}
+
+    def provisioning(self, range_id: UUID) -> dict[str, ServerProvisioning]:
+        """The last provisioning run of each server, keyed by server name. Servers never provisioned are absent."""
         return {}
 
     def peers(self, range_id: UUID) -> list[SharedPeer]:
