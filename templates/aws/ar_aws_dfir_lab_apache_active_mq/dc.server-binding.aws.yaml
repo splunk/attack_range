@@ -1,0 +1,18 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: dc-aws
+spec:
+  server: dc
+  provider: aws
+  location: eu-west-2
+  realize:
+    server: instance
+    interface: network-interface
+  aws:
+    instanceType: t3.large
+    ami_name_filter: Windows_Server-2022-English-Full-Base-*
+    ami_owner: 801119661308
+    rootVolume:
+      sizeGiB: 60
+      type: gp3

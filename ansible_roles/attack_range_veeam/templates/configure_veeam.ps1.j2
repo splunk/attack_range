@@ -1,0 +1,66 @@
+# Creates the protection group and the agent backup job. Safe to run again.
+$ErrorActionPreference = 'Stop'
+
+$module = 'C:\Program Files\Veeam\Backup and Replication\Console\Veeam.Backup.PowerShell\Veeam.Backup.PowerShell.psd1'
+if (Test-Path $module) {
+    Import-Module $module -DisableNameChecking
+} else {
+    Import-Module Veeam.Backup.PowerShell -DisableNameChecking
+}
+
+$user = '{{ ar_veeam_domain_netbios }}\{{ ar_veeam_username }}'
+$hosts = @({% for h in ar_veeam_protected_hosts %}'{{ h }}'{% if not loop.last %}, {% endif %}{% endfor %})
+$groupName = '{{ ar_veeam_protection_group }}'
+$jobName = '{{ ar_veeam_job_name }}'
+
+$cred = Get-VBRCredentials | Where-Object { $_.UserName -eq $user } | Select-Object -First 1
+if (-not $cred) {
+    $cred = Add-VBRCredentials -User $user -Password $env:AR_VEEAM_PASSWORD -Description 'Attack Range domain administrator'
+    Write-Output "Added credentials for $user"
+}
+
+$group = Get-VBRProtectionGroup -Name $groupName -ErrorAction SilentlyContinue
+if (-not $group) {
+    $computers = $hosts | ForEach-Object { New-VBRIndividualComputerCustomCredentials -HostName $_ -Credentials $cred }
+    $scope = New-VBRIndividualComputerContainer -CustomCredentials $computers
+    $periodically = New-VBRPeriodicallyOptions -FullPeriod 1 -PeriodicallyKind Hours
+    $schedule = New-VBRProtectionGroupScheduleOptions -PolicyType Periodically -PeriodicallyOptions $periodically
+    $deployment = New-VBRProtectionGroupDeploymentOptions -InstallAgent
+    $group = Add-VBRProtectionGroup -Name $groupName -Container $scope -ScheduleOptions $schedule -DeploymentOptions $deployment
+    Write-Output "Created protection group $groupName"
+}
+
+# Discovery installs the agent. Wait until every host reports it.
+$deadline = (Get-Date).AddMinutes(30)
+do {
+    Rescan-VBREntity -Entity $group -Wait
+    $discovered = @(Get-VBRDiscoveredComputer -ProtectionGroup $group)
+    $installed = @($discovered | Where-Object { "$($_.AgentStatus)" -eq 'Installed' })
+    Write-Output ("Agents installed: {0} of {1}" -f $installed.Count, $hosts.Count)
+    if ($installed.Count -ge $hosts.Count) { break }
+    $discovered | ForEach-Object { Write-Output ("  {0}: state {1}, agent {2}" -f $_.Name, $_.State, $_.AgentStatus) }
+    Start-Sleep -Seconds 60
+} while ((Get-Date) -lt $deadline)
+
+if ($installed.Count -lt $hosts.Count) {
+    throw "Veeam Agent is not installed on every protected host"
+}
+
+# A reboot after the agent install loads the change block tracking driver.
+$reboot = @($discovered | Where-Object { $_.RebootRequired })
+if ($reboot.Count -gt 0) {
+    Write-Output ("Reboot required on: {0}" -f (($reboot | ForEach-Object { $_.Name }) -join ', '))
+}
+
+$job = Get-VBRComputerBackupJob -Name $jobName -ErrorAction SilentlyContinue
+if (-not $job) {
+    $repository = Get-VBRBackupRepository -Name '{{ ar_veeam_repository }}'
+    $daily = New-VBRDailyOptions -DayOfWeek Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday -Period '{{ ar_veeam_schedule_time }}'
+    $jobSchedule = New-VBRServerScheduleOptions -Type Daily -DailyOptions $daily -EnableRetry
+    $job = Add-VBRComputerBackupJob -OSPlatform Windows -Type Server -Mode ManagedByBackupServer `
+        -Name $jobName -Description 'Attack Range Windows servers' `
+        -BackupObject $group -BackupType EntireComputer -BackupRepository $repository `
+        -RetentionPolicy {{ ar_veeam_retention_points }} -EnableSchedule -ScheduleOptions $jobSchedule
+    Write-Output "Created backup job $jobName"
+    Write-Output 'CHANGED'
+}

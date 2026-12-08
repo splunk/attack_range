@@ -1,0 +1,6 @@
+---
+
+- name: Restart the Splunk Universal Forwarder
+  ansible.windows.win_service:
+    name: SplunkForwarder
+    state: restarted

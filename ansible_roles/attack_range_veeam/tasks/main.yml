@@ -1,0 +1,85 @@
+---
+
+- name: Check for a pending reboot
+  veeamhub.veeam.pending_reboot_check:
+  register: _veeam_precheck
+
+# veeam_vas refuses to install while a reboot is pending, e.g. after the domain join.
+- name: Reboot before the install
+  ansible.windows.win_reboot:
+    reboot_timeout: 1800
+  when: _veeam_precheck.pending_reboot | bool
+
+- name: Install Veeam Backup & Replication Community Edition
+  ansible.builtin.include_role:
+    name: veeamhub.veeam.veeam_vas
+    tasks_from: vbr_install
+  vars:
+    version: "{{ ar_veeam_version }}"
+    iso_download: true
+    license: false
+    # Skip the hypervisor and cloud plug-ins; the lab only uses Veeam Agent for Windows.
+    vbr_entra_id_install: "0"
+    vbr_ahv_install: "0"
+    vbr_rhv_install: "0"
+    vbr_kvm_install: "0"
+    vbr_pve_install: "0"
+    vbr_aws_install: "0"
+    vbr_azure_install: "0"
+    vbr_gcp_install: "0"
+    vbr_kasten_install: "0"
+    vbr_check_updates: "0"
+
+- name: Remove the Veeam ISO
+  ansible.windows.win_file:
+    path: 'C:\install\vbr.iso'
+    state: absent
+
+- name: Wait for the Veeam Backup Service
+  ansible.windows.win_service:
+    name: VeeamBackupSvc
+    start_mode: auto
+    state: started
+  register: _veeam_service
+  retries: 10
+  delay: 30
+  until: _veeam_service is succeeded
+
+- name: Create the script directory
+  ansible.windows.win_file:
+    path: "{{ ar_veeam_script_dir }}"
+    state: directory
+
+- name: Copy the Veeam scripts
+  ansible.windows.win_template:
+    src: "{{ item }}.j2"
+    dest: '{{ ar_veeam_script_dir }}\{{ item }}'
+  loop:
+    - configure_veeam.ps1
+    - run_backup.ps1
+
+- name: Create the protection group and backup job
+  ansible.windows.win_shell: '& "{{ ar_veeam_script_dir }}\configure_veeam.ps1"'
+  environment:
+    AR_VEEAM_PASSWORD: "{{ ar_veeam_password }}"
+  register: _veeam_configure
+  changed_when: "'CHANGED' in _veeam_configure.stdout"
+  retries: 5
+  delay: 120
+  until: _veeam_configure is succeeded
+
+- name: Show the configuration output
+  ansible.builtin.debug:
+    var: _veeam_configure.stdout_lines
+
+- name: Run the first backup
+  ansible.windows.win_shell: '& "{{ ar_veeam_script_dir }}\run_backup.ps1"'
+  register: _veeam_backup
+  when: ar_veeam_run_initial_backup and _veeam_configure is changed
+  async: 7200
+  poll: 60
+
+- name: Show the backup output
+  ansible.builtin.debug:
+    var: _veeam_backup.stdout_lines
+  when: _veeam_backup is not skipped

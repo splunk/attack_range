@@ -1,0 +1,15 @@
+---
+
+ar_activemq_version: "5.18.2"
+ar_activemq_url: "https://archive.apache.org/dist/activemq/{{ ar_activemq_version }}/apache-activemq-{{ ar_activemq_version }}-bin.zip"
+ar_activemq_home: 'C:\apache-activemq-{{ ar_activemq_version }}'
+ar_activemq_web_console_host: "0.0.0.0"
+
+ar_activemq_java_url: "https://api.adoptium.net/v3/installer/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse"
+ar_activemq_java_home: 'C:\Program Files\Java\temurin17'
+
+ar_activemq_download_dir: 'C:\ProgramData\ansible\downloads'
+
+# Forward data\activemq.log and data\audit.log to Splunk with the Universal Forwarder.
+ar_activemq_splunk_monitor: true
+ar_activemq_splunk_index: win

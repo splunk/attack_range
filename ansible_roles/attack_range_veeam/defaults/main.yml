@@ -1,0 +1,24 @@
+---
+
+# Veeam Backup & Replication major version, as understood by veeamhub.veeam.veeam_vas.
+# No license file is supplied, so the server installs as Community Edition (up to 10 instances).
+ar_veeam_version: "12"
+
+# Domain account Veeam uses to push the agent to, and back up, the protected servers.
+ar_veeam_domain_netbios: ATTACKRANGE
+ar_veeam_username: Administrator
+ar_veeam_password: Pl3ase-k1Ll-me:p
+
+# Addresses or host names of the Windows servers to back up.
+ar_veeam_protected_hosts: []
+
+ar_veeam_protection_group: AttackRange-Windows
+ar_veeam_job_name: AttackRange-Windows-Backup
+ar_veeam_repository: Default Backup Repository
+ar_veeam_retention_points: 7
+ar_veeam_schedule_time: "22:00"
+
+# Take one restore point of every protected server at the end of provisioning.
+ar_veeam_run_initial_backup: true
+
+ar_veeam_script_dir: 'C:\ProgramData\ansible\veeam'

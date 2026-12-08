@@ -64,3 +64,10 @@
 
 - name: Enable Kerberos Service Ticket Operations Logging
   win_shell: auditpol /set /category:"Account Logon" /subcategory:"Kerberos Service Ticket Operations" /success:enable /failure:enable
+
+- name: Disable Domain firewall
+  win_firewall:
+    state: disabled
+    profiles:
+    - Domain
+  when: ar_domain_controller_disable_domain_firewall | bool

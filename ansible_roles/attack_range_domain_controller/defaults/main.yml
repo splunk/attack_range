@@ -1,3 +1,6 @@
 ---
 
 ar_domain_controller_password: Pl3ase-k1Ll-me:p
+
+# Veeam and other management tools need SMB and RPC to the DC.
+ar_domain_controller_disable_domain_firewall: false

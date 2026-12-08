@@ -1,0 +1,18 @@
+---
+dependencies: []
+
+galaxy_info:
+  role_name: ar_activemq
+  author: P4T12ICK
+  description: An Ansible Role that installs Apache ActiveMQ Classic as a Windows service.
+  company: Splunk
+  license: GPLv3
+  min_ansible_version: "2.10"
+  platforms:
+    - name: Windows
+  galaxy_tags:
+    - windows
+
+collections:
+  - ansible.windows
+  - community.windows

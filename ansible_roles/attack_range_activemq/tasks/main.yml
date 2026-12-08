@@ -1,0 +1,118 @@
+---
+
+- name: Create download directory
+  ansible.windows.win_file:
+    path: "{{ ar_activemq_download_dir }}"
+    state: directory
+
+# ActiveMQ 5.18 needs Java 11 or later.
+- name: Download Eclipse Temurin 17 JDK
+  ansible.windows.win_get_url:
+    url: "{{ ar_activemq_java_url }}"
+    dest: '{{ ar_activemq_download_dir }}\temurin17.msi'
+  register: _java_download
+  retries: 3
+  delay: 30
+  until: _java_download is succeeded
+
+- name: Install Eclipse Temurin 17 JDK
+  ansible.windows.win_package:
+    path: '{{ ar_activemq_download_dir }}\temurin17.msi'
+    arguments: 'ADDLOCAL=FeatureMain,FeatureEnvironment,FeatureJavaHome INSTALLDIR="{{ ar_activemq_java_home }}"'
+    creates_path: '{{ ar_activemq_java_home }}\bin\java.exe'
+    state: present
+
+- name: Download Apache ActiveMQ {{ ar_activemq_version }}
+  ansible.windows.win_get_url:
+    url: "{{ ar_activemq_url }}"
+    dest: '{{ ar_activemq_download_dir }}\apache-activemq-{{ ar_activemq_version }}-bin.zip'
+  register: _activemq_download
+  retries: 3
+  delay: 30
+  until: _activemq_download is succeeded
+
+- name: Extract Apache ActiveMQ
+  community.windows.win_unzip:
+    src: '{{ ar_activemq_download_dir }}\apache-activemq-{{ ar_activemq_version }}-bin.zip'
+    dest: 'C:\'
+    creates: '{{ ar_activemq_home }}\bin\activemq.jar'
+
+- name: Expose the web console beyond localhost
+  community.windows.win_lineinfile:
+    path: '{{ ar_activemq_home }}\conf\jetty.xml'
+    regexp: '^(\s*)<property name="host" value="127\.0\.0\.1"/>'
+    line: '\1<property name="host" value="{{ ar_activemq_web_console_host }}"/>'
+    backrefs: true
+
+# The service runs as LocalSystem, whose PATH may not include the new JDK yet.
+- name: Point the service wrapper at the JDK
+  community.windows.win_lineinfile:
+    path: '{{ ar_activemq_home }}\bin\win64\wrapper.conf'
+    regexp: '^wrapper\.java\.command='
+    line: 'wrapper.java.command={{ ar_activemq_java_home }}\bin\java.exe'
+
+- name: Check for the ActiveMQ service
+  ansible.windows.win_service_info:
+    name: ActiveMQ
+  register: _activemq_service
+
+# Same call as bin\win64\InstallService.bat, which would wait on `pause` if it failed.
+- name: Install the ActiveMQ service
+  ansible.windows.win_command: >-
+    "{{ ar_activemq_home }}\bin\win64\wrapper.exe" -i
+    "{{ ar_activemq_home }}\bin\win64\wrapper.conf"
+    "set.ACTIVEMQ_HOME={{ ar_activemq_home }}"
+    "set.ACTIVEMQ_BASE={{ ar_activemq_home }}"
+  args:
+    chdir: '{{ ar_activemq_home }}\bin\win64'
+  when: not _activemq_service.exists
+
+- name: Start the ActiveMQ service
+  ansible.windows.win_service:
+    name: ActiveMQ
+    start_mode: auto
+    state: started
+
+- name: Allow ActiveMQ through the Windows firewall
+  community.windows.win_firewall_rule:
+    name: "ActiveMQ {{ item.name }}"
+    localport: "{{ item.port }}"
+    action: allow
+    direction: in
+    protocol: tcp
+    profiles:
+      - domain
+      - private
+      - public
+    state: present
+    enabled: true
+  loop:
+    - { name: OpenWire, port: 61616 }
+    - { name: Web Console, port: 8161 }
+    - { name: AMQP, port: 5672 }
+    - { name: STOMP, port: 61613 }
+    - { name: MQTT, port: 1883 }
+
+- name: Wait for the OpenWire listener
+  ansible.windows.win_wait_for:
+    port: 61616
+    timeout: 300
+
+- name: Wait for the web console
+  ansible.windows.win_wait_for:
+    port: 8161
+    timeout: 300
+
+- name: Forward ActiveMQ logs to Splunk
+  when: ar_activemq_splunk_monitor
+  block:
+    - name: Create inputs app directory
+      ansible.windows.win_file:
+        path: 'C:\Program Files\SplunkUniversalForwarder\etc\apps\activemq_inputs_app\local'
+        state: directory
+
+    - name: Copy inputs.conf
+      ansible.windows.win_template:
+        src: inputs.conf.j2
+        dest: 'C:\Program Files\SplunkUniversalForwarder\etc\apps\activemq_inputs_app\local\inputs.conf'
+      notify: Restart the Splunk Universal Forwarder

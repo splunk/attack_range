@@ -7,6 +7,7 @@ An Ansible Role that installs a [Attack Range](https://github.com/splunk/attack_
 Available variables are listed below, along with default values (see `defaults/main.yml`):
 ```
 ar_domain_controller_password: Pl3ase-k1Ll-me:p
+ar_domain_controller_disable_domain_firewall: false
 ```
 
 ## Dependencies

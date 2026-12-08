@@ -1,0 +1,17 @@
+# Runs the agent backup job once and fails unless it succeeds.
+$ErrorActionPreference = 'Stop'
+
+$module = 'C:\Program Files\Veeam\Backup and Replication\Console\Veeam.Backup.PowerShell\Veeam.Backup.PowerShell.psd1'
+if (Test-Path $module) {
+    Import-Module $module -DisableNameChecking
+} else {
+    Import-Module Veeam.Backup.PowerShell -DisableNameChecking
+}
+
+$job = Get-VBRComputerBackupJob -Name '{{ ar_veeam_job_name }}'
+$session = Start-VBRComputerBackupJob -Job $job | Select-Object -Last 1
+$result = "$($session.Result)"
+Write-Output "Backup job finished with result $result"
+if ($result -ne 'Success' -and $result -ne 'Warning') {
+    throw "Backup job result: $result"
+}

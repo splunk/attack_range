@@ -1,0 +1,9 @@
+[monitor://{{ ar_activemq_home }}\data\activemq.log]
+disabled = false
+index = {{ ar_activemq_splunk_index }}
+sourcetype = activemq
+
+[monitor://{{ ar_activemq_home }}\data\audit.log]
+disabled = false
+index = {{ ar_activemq_splunk_index }}
+sourcetype = activemq:audit
