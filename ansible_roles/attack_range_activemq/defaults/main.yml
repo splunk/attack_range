@@ -1,7 +1,11 @@
 ---
 
 ar_activemq_version: "5.18.2"
-ar_activemq_url: "https://archive.apache.org/dist/activemq/{{ ar_activemq_version }}/apache-activemq-{{ ar_activemq_version }}-bin.zip"
+# Maven Central serves the same release archive as archive.apache.org, which throttles downloads.
+ar_activemq_maven_base: "https://repo1.maven.org/maven2/org/apache/activemq/apache-activemq"
+ar_activemq_url: "{{ ar_activemq_maven_base }}/{{ ar_activemq_version }}/apache-activemq-{{ ar_activemq_version }}-bin.zip"
+# SHA-512 published by Apache for 5.18.2. Set to "" when changing ar_activemq_version.
+ar_activemq_sha512: "1ce1d0960c057fae26b614050b539aefafeaf9eb6c611b4bb85007b18126c77a053c469a850cef259b044a545943aecfe3b10f1035e8163e9c2460bf15fe169f"
 ar_activemq_home: 'C:\apache-activemq-{{ ar_activemq_version }}'
 ar_activemq_web_console_host: "0.0.0.0"
 

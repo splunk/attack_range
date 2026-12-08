@@ -26,6 +26,8 @@
   ansible.windows.win_get_url:
     url: "{{ ar_activemq_url }}"
     dest: '{{ ar_activemq_download_dir }}\apache-activemq-{{ ar_activemq_version }}-bin.zip'
+    checksum: "{{ ar_activemq_sha512 | default(omit, true) }}"
+    checksum_algorithm: sha512
   register: _activemq_download
   retries: 3
   delay: 30

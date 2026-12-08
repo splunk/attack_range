@@ -16,7 +16,8 @@ The role:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ar_activemq_version` | `5.18.2` | ActiveMQ Classic release from archive.apache.org |
+| `ar_activemq_version` | `5.18.2` | ActiveMQ Classic release, downloaded from Maven Central |
+| `ar_activemq_sha512` | Apache's SHA-512 for 5.18.2 | Checksum of the archive; set `""` to skip when changing the version |
 | `ar_activemq_home` | `C:\apache-activemq-<version>` | Directory the archive extracts to |
 | `ar_activemq_web_console_host` | `0.0.0.0` | Web console bind address |
 | `ar_activemq_java_url` | Adoptium Temurin 17 JDK MSI | Java installer |
