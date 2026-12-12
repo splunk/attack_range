@@ -20,6 +20,7 @@ templates/
 └── gcp/
     ├── splunk_minimal_gcp.yml
     ├── splunk_windows_gcp.yml
+    ├── splunk_windows_kali_gcp.yml
     └── ...
 ```
 
@@ -110,6 +111,7 @@ Search in Splunk:
 | `splunk_minimal_gcp.yml` | Single Splunk server. |
 | `splunk_linux_gcp.yml` | Splunk plus a Linux endpoint for testing Linux-based attacks. |
 | `splunk_windows_gcp.yml` | Splunk plus a Windows endpoint for testing Windows-based attacks. |
+| `splunk_windows_kali_gcp.yml` | Splunk, a Windows endpoint, and Kali Linux (Guacamole VNC to Kali). GCP has no official Kali image, so the Kali host starts from Debian 12 and the bundled `kali_bootstrap` role converts it to Kali rolling before `P4T12ICK.ar_kali` runs. This adds roughly 15–30 minutes to the build. |
 | `splunk_ad_gcp.yml` | Splunk, Windows Active Directory domain controller, and a domain-joined Windows endpoint. |
 | `splunk_es_gcp.yml` | Splunk with the Enterprise Security add-on. |
 | `splunk_zeek_windows_gcp.yml` | Splunk, Zeek network monitoring, and a Windows endpoint. |

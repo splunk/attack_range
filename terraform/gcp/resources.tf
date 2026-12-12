@@ -48,6 +48,13 @@ echo "User %USERNAME% account status: $(passwd -S %USERNAME% 2>/dev/null || echo
 EOF
 
   windows_user_data_template = <<EOF
+# GCE runs windows-startup-script-ps1 on every boot. Only run this setup on the first boot:
+# re-running it after an Ansible reboot stops WinRM mid-playbook.
+$arStartupMarker = "C:\ProgramData\attack_range_startup_done.txt"
+if (Test-Path $arStartupMarker) {
+    Add-Content -Path C:\startup_log.txt -Value "Startup script already completed on first boot; skipping."
+    exit 0
+}
 $admin = [adsi]("WinNT://./%USERNAME%, user")
 $admin.PSBase.Invoke("SetPassword", "${var.general.attack_range_password}")
 if ($?) {
@@ -212,6 +219,7 @@ try {
     Write-Host "Error during partition resize operation: $($_.Exception.Message)"
 }
 winrm enumerate winrm/config/Listener | Out-File -FilePath C:\winrm_listener_status.txt
+New-Item -ItemType File -Path $arStartupMarker -Force | Out-Null
 EOF
 
   # Image map - dynamically created from attack_range configuration
