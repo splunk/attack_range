@@ -15,3 +15,22 @@
       summary: "{{ ar_atomic_red_team_execution_summary | default({}) }}"
   when: ar_atomic_red_team_execution_results | default([]) | length > 0
   changed_when: false
+
+- name: Write the execution results to the controller
+  copy:
+    content: >-
+      {{ {
+        'host': inventory_hostname,
+        'atomics_source': art_atomics_source | default(''),
+        'timeout_seconds': ar_atomic_red_team_timeout_seconds | int,
+        'results': ar_atomic_red_team_execution_results | default([]),
+        'summary': ar_atomic_red_team_execution_summary | default({})
+      } | to_json }}
+    dest: "{{ ar_atomic_red_team_results_path }}"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  # A delegated task keeps the guest's interpreter unless it is set again.
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  when: ar_atomic_red_team_results_path | length > 0

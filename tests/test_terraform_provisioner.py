@@ -328,7 +328,6 @@ def test_servers_are_provisioned_together(home: AttackRangeHome, ar_template_dir
     app = splunk.model_copy(deep=True, update={"metadata": splunk.metadata.model_copy(update={"name": "app"})})
     cyber_range = dataclasses.replace(cyber_range, servers=[splunk, app])
     RangeKeyPair(home.keys_dir(cyber_range.id)).ensure()
-    monkeypatch.setattr("attack_range_infrastructure.guests.ATTEMPTS", 1)
     calls: list[list[str]] = []
     started: list[float] = []
 

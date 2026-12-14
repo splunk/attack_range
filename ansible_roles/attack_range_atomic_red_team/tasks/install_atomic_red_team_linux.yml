@@ -1,21 +1,41 @@
 ---
 
-- name: Install Atomic Red Team
+# -Force on the installers replaces only the part each one installs: the
+# invoke-atomicredteam module or the atomics folder.
+- name: Install Invoke-AtomicRedTeam (Linux)
   become: true
   shell: |
-    pwsh -Command 'IEX (IWR https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicsfolder.ps1 -UseBasicParsing); 
-    Install-AtomicsFolder -Force; 
-    IEX (IWR https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicredteam.ps1); 
+    pwsh -NoProfile -Command 'IEX (IWR https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicredteam.ps1 -UseBasicParsing);
     Install-AtomicRedTeam -Force'
-  register: output_art
+  when: art_needs_module_linux | bool
+
+- name: Install the Atomic Red Team atomics folder from {{ art_atomics_source }} (Linux)
+  become: true
+  shell: |
+    pwsh -NoProfile -Command 'IEX (IWR https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicsfolder.ps1 -UseBasicParsing);
+    Install-AtomicsFolder -Force -RepoOwner $env:AR_ART_REPO_OWNER -Branch $env:AR_ART_BRANCH'
+  environment:
+    AR_ART_REPO_OWNER: "{{ ar_atomic_red_team_repo_owner }}"
+    AR_ART_BRANCH: "{{ ar_atomic_red_team_branch }}"
+  when: art_needs_atomics_linux | bool
+
+- name: Record the source of the atomics folder (Linux)
+  become: true
+  copy:
+    content: "{{ art_atomics_source }}\n"
+    dest: /root/AtomicRedTeam/atomics/.attack_range_source
+    mode: "0644"
+  when: art_needs_atomics_linux | bool
 
 - name: create directory for default powershell profile
-  file: 
-   path: /root/.config/powershell
-   recurse: yes
-   state: directory
+  become: true
+  file:
+    path: /root/.config/powershell
+    recurse: yes
+    state: directory
 
 - name: copy default powershell profile
+  become: true
   copy:
     src: Microsoft.PowerShell_profile.ps1
     dest: /root/.config/powershell/Microsoft.PowerShell_profile.ps1

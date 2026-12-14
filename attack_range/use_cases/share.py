@@ -36,6 +36,7 @@ from .provision import (
     ProvisionOutputBoundary,
     ProvisionOutputDto,
     interruption_message,
+    moved_on,
     record_failure,
 )
 from .update import PreparedUpdate, Update, UpdateInputDto
@@ -250,6 +251,10 @@ class Share:
         except BaseException as error:
             record_failure(self._store, record, RangeState.BUILD_FAILED, interruption_message(error))
             raise
+        current = moved_on(self._store, record)
+        if current is not None:
+            self._present(prepared.input_dto, current, success=False, error=current.error)
+            return
         record = _restore(record, prepared.previous)
         self._store.update(record)
         self._present(prepared.input_dto, record, success=True, peer=done[0])

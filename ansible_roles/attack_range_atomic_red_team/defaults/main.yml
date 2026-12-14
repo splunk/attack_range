@@ -3,8 +3,10 @@
 # A list of mitre att&ck technique ids to execute (runs all atomics for each technique)
 ar_atomic_red_team_techniques: []
 
-# A list of specific atomics to execute; each entry requires technique id and atomic test guid
-# Example: [{technique: T1003.001, guid: 0be2230c-9ab3-4ac2-8826-3199b9a0ebf8}]
+# A list of specific atomics to execute; each entry requires the atomic test guid.
+# technique is optional: without it the role finds the technique whose YAML holds the guid.
+# input_args is optional and overrides ar_atomic_red_team_input_args for that entry.
+# Example: [{technique: T1003.001, guid: 0be2230c-9ab3-4ac2-8826-3199b9a0ebf8, input_args: {output_file: C:\out.txt}}]
 ar_atomic_red_team_atomics: []
 
 # Custom atomic YAML files to deploy and execute on the target host.
@@ -14,9 +16,25 @@ ar_atomic_red_team_atomics: []
 # Example: [{path: /path/to/T1003.001.yaml}, {content: "...", guid: "..."}]
 ar_atomic_red_team_atomic_files: []
 
+# GitHub owner of the atomic-red-team repository the atomics folder is installed from.
+# Install-AtomicsFolder downloads https://github.com/<owner>/atomic-red-team/archive/<branch>.zip,
+# so a fork must keep the repository name atomic-red-team.
+ar_atomic_red_team_repo_owner: redcanaryco
+
+# Branch of that repository. A branch name with "/" is not supported by Install-AtomicsFolder.
+ar_atomic_red_team_branch: master
+
+# Input arguments passed to Invoke-AtomicTest -InputArgs for every execution (prereqs, test, cleanup).
+# Example: {output_file: C:\temp\out.txt}
+ar_atomic_red_team_input_args: {}
+
 # Maximum seconds for atomic test execution before Invoke-AtomicTest aborts the test
 ar_atomic_red_team_timeout_seconds: 60
 
 # Extra seconds added to ar_atomic_red_team_timeout_seconds for the Ansible task timeout
 # (kills the remote shell if Invoke-AtomicTest does not stop in time)
 ar_atomic_red_team_ansible_timeout_buffer_seconds: 30
+
+# File on the Ansible controller that receives the execution results and summary as JSON.
+# Empty writes no file.
+ar_atomic_red_team_results_path: ""

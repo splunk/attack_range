@@ -1,4 +1,4 @@
-import { HardDrive, Layers, LayoutDashboard, Server, Settings, type LucideIcon } from "lucide-react";
+import { Crosshair, HardDrive, Layers, LayoutDashboard, Server, Settings, type LucideIcon } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import { Brand } from "@/components/ui/Brand";
@@ -9,6 +9,7 @@ const items: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = 
   { to: "/ranges", label: "Ranges", icon: Server },
   { to: "/templates", label: "Templates", icon: Layers },
   { to: "/images", label: "Images", icon: HardDrive },
+  { to: "/atomics", label: "Atomics", icon: Crosshair },
 ];
 
 export function Sidebar({ className, onNavigate }: { className?: string; onNavigate?: () => void }) {

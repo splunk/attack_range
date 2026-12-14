@@ -43,7 +43,7 @@ def test_a_long_line_does_not_stall_the_reader(tmp_path: Path) -> None:
     assert len(finished[0].stdout) == 70000
 
 
-def test_a_failed_gateway_play_is_tried_three_times(
+def test_a_failed_gateway_play_is_not_retried(
     home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     count = tmp_path / "runs"
@@ -61,28 +61,8 @@ def test_a_failed_gateway_play_is_tried_three_times(
     with pytest.raises(ProvisionerError, match="could not provision the wireguard gateway"):
         AnsibleGuestProvisioner(home, log=log)._ansible(tmp_path, "deploy", retry=False)
 
-    assert count.read_text().strip() == "3"
-    assert "ansible-playbook wireguard deploy failed, retrying (2/3)" in log.lines
-    assert "ansible-playbook wireguard deploy failed, retrying (3/3)" in log.lines
-
-
-def test_a_gateway_play_stops_retrying_when_it_succeeds(
-    home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    count = tmp_path / "runs"
-    _script(
-        tmp_path / "ansible-playbook",
-        "#!/bin/sh\n"
-        f"n=0; [ -f {count} ] && n=$(cat {count}); n=$((n + 1)); echo $n > {count}\n"
-        '[ "$n" -ge 2 ] && exit 0\n'
-        "exit 2\n",
-    )
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setattr("attack_range_infrastructure.guests.time.sleep", lambda seconds: None)
-
-    AnsibleGuestProvisioner(home)._ansible(tmp_path, "deploy", retry=False)
-
-    assert count.read_text().strip() == "2"
+    assert count.read_text().strip() == "1"
+    assert not any("retrying" in line for line in log.lines)
 
 
 def test_an_unreachable_gateway_keeps_waiting_for_ssh(

@@ -4,6 +4,7 @@ import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import { AppShell } from "@/components/layout/AppShell";
 import { ToastProvider } from "@/components/ui/Toaster";
+import { AtomicsPage } from "@/pages/AtomicsPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { ImagesPage } from "@/pages/ImagesPage";
 import { LoginPage } from "@/pages/LoginPage";
@@ -31,6 +32,7 @@ export function App() {
               <Route path="templates/new" element={<NewTemplatePage />} />
               <Route path="templates/*" element={<TemplateDetailPage />} />
               <Route path="images" element={<ImagesPage />} />
+              <Route path="atomics" element={<AtomicsPage />} />
               <Route path="settings" element={<SettingsPage />} />
             </Route>
           </Route>

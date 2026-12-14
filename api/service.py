@@ -14,8 +14,9 @@ from uuid import UUID
 import yaml
 from dependency_injector import providers
 
-from attack_range.application.cyber_range import CyberRange
-from attack_range.application.references import reference_lookup
+from attack_range.application.cyber_range import CyberRange, CyberRangeError
+from attack_range.application.provisioner import ProvisionerError
+from attack_range.application.references import reference_lookup, resolve_server_references
 from attack_range.domain.value_objects.references import UnresolvedReference, resolve
 from attack_range.application.images import ImageCatalogError, PublishedImage
 from attack_range.application.overrides import OverrideError, parse_field_override
@@ -52,6 +53,8 @@ from attack_range_infrastructure.storage import (
     UserConfigError,
 )
 from attack_range_infrastructure.storage.user_config import replace_user_config
+from attack_range_infrastructure.atomic_catalog import AtomicCatalog
+from attack_range_infrastructure.simulations import SimulationError, atomics_source, parse_request, target_refusal
 from api import staging
 from api.operator import ApiOperator
 from api.presenters import Captured, CapturingLog
@@ -437,6 +440,120 @@ def reprovision(range_id: UUID, servers: list[str]) -> tuple[dict[str, Any], int
         return _provision(session)
     log_path = _start_range_command(session, prepared.record, "provision", lambda: use_case.finish(prepared))
     return _accepted(prepared.record, log_path, "provision")
+
+
+_SIMULATABLE = frozenset({RangeState.BUILT, RangeState.BUILD_FAILED})
+
+
+def simulate(
+    range_id: UUID,
+    server: str,
+    technique: str,
+    guids: Optional[list[str]],
+    repository: Optional[str],
+    branch: Optional[str],
+    input_args: Optional[dict[str, Any]],
+) -> tuple[dict[str, Any], int]:
+    """Start an Atomic Red Team run on one server of a built range.
+
+    The range keeps its state. The run writes a range log, and its record holds the results
+    once the role has finished.
+    """
+    try:
+        requested = parse_request(server, technique, guids, repository, branch, input_args)
+    except SimulationError as error:
+        raise ApiError(str(error), error.status) from error
+    session = CommandSession()
+    container = session.container
+    try:
+        record = container.range_store().get(range_id)
+    except RangeNotFound as error:
+        raise ApiError(str(error), 404) from error
+    if record.state not in _SIMULATABLE:
+        raise ApiError(f"range {record.id} is {record.state}. Simulations run on a built range", 409)
+    try:
+        cyber_range = container.range_documents().load(record.id, record.provider)
+    except (CyberRangeError, OSError, ValueError) as error:
+        raise ApiError(str(error), 400) from error
+    cyber_range = dataclasses.replace(cyber_range, local_state=record.local_state, user_name=record.user_name)
+    refusal = target_refusal(cyber_range, record.outputs, requested.server)
+    if refusal is not None:
+        raise ApiError(refusal, 400)
+    wireguard = record.outputs.get("wireguard")
+    if isinstance(wireguard, dict) and wireguard.get("public_ip") and not _vpn_is_up(session, record):
+        raise ApiError("WireGuard is not connected. Enable the tunnel, then run the simulation again.", 409)
+    try:
+        cyber_range = resolve_server_references(cyber_range, record.outputs)
+    except ProvisionerError as error:
+        raise ApiError(str(error), 400) from error
+    simulations = container.simulations()
+    log_path = new_log(range_logs(container, record.id), "simulate")
+    try:
+        created = simulations.create(record.id, requested, log_path.stem)
+    except SimulationError as error:
+        log_path.unlink(missing_ok=True)
+        raise ApiError(str(error), error.status) from error
+    boundary = Captured()
+    outputs = dict(record.outputs)
+
+    def work() -> None:
+        finished = simulations.run(cyber_range, outputs, created["id"])
+        boundary.present(_SimulationOutcome(finished["status"] == "succeeded", finished["error"]))
+
+    def run() -> None:
+        try:
+            run_logged(container, log_path, "simulate", f"{requested.label} on {requested.server}", work, boundary)
+        except BaseException:
+            return
+
+    threading.Thread(target=run, name=f"simulate-{created['id']}", daemon=True).start()
+    return created, 202
+
+
+@dataclasses.dataclass(frozen=True)
+class _SimulationOutcome:
+    """What the simulation log closes with."""
+
+    success: bool
+    error: Optional[str]
+
+
+def atomic_index(repository: Optional[str], branch: Optional[str]) -> dict[str, Any]:
+    """Every technique that has atomic tests in the chosen atomic-red-team repository."""
+    try:
+        owner, branch_name = atomics_source(repository, branch)
+        return AtomicCatalog().index(owner, branch_name)
+    except SimulationError as error:
+        raise ApiError(str(error), error.status) from error
+
+
+def atomic_technique(technique: str, repository: Optional[str], branch: Optional[str]) -> dict[str, Any]:
+    """The technique's ATT&CK description and atomic tests, from the chosen atomic-red-team repository."""
+    try:
+        owner, branch_name = atomics_source(repository, branch)
+        return AtomicCatalog().technique(technique, owner, branch_name)
+    except SimulationError as error:
+        raise ApiError(str(error), error.status) from error
+
+
+def list_simulations(range_id: UUID) -> dict[str, Any]:
+    session = CommandSession()
+    try:
+        session.container.range_store().get(range_id)
+    except RangeNotFound as error:
+        raise ApiError(str(error), 404) from error
+    return {"simulations": session.container.simulations().list(range_id)}
+
+
+def get_simulation(range_id: UUID, simulation_id: str) -> dict[str, Any]:
+    session = CommandSession()
+    try:
+        session.container.range_store().get(range_id)
+        return session.container.simulations().get(range_id, simulation_id)
+    except RangeNotFound as error:
+        raise ApiError(str(error), 404) from error
+    except SimulationError as error:
+        raise ApiError(str(error), error.status) from error
 
 
 def destroy(range_id: UUID, terraform: str, force: bool = False) -> tuple[dict[str, Any], int]:
@@ -837,6 +954,7 @@ def _servers(cyber_range: CyberRange, outputs: dict[str, Any]) -> list[dict[str,
             "username": server.spec.access.username,
             "private_ip": entry.get("private_ip"),
             "public_ip": entry.get("public_ip"),
+            "platform": "windows" if server.spec.access.winrm is not None else "linux",
             "interfaces": [
                 f"{interface.name} {interface.segment} {interface.address}"
                 for interface in server.spec.interfaces

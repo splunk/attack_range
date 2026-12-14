@@ -3,6 +3,8 @@
 
 The Splunk Attack Range builds instrumented lab environments for detection development and testing. A range is described in a few provider-neutral YAML documents and realized on AWS, Azure, or VMware vSphere with Terraform.
 
+📖 **Documentation:** [docs/README.md](docs/README.md)
+
 > **Status:** v6 is a rewrite. The CLI, the REST API (`api/`), the web console (`web/`), and the Docker setup (`docker/`) run on the new code. Attack simulation is not ported yet.
 
 ---

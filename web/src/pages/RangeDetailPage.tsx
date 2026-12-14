@@ -24,6 +24,7 @@ import { continueRange, destroyRange, getRange, listRangeLogs, readRangeLog, sto
 import type { RangeDetail, ServerView } from "@/api/types";
 import { LogPanel } from "@/components/logs/LogPanel";
 import { PerimeterSection } from "@/components/perimeter/PerimeterSection";
+import { AdversarySimulationSection, useSimulations } from "@/components/ranges/AdversarySimulationSection";
 import { ServicesSection, serviceRows } from "@/components/ranges/ServicesSection";
 import { ConfigBrowser } from "@/components/ranges/ConfigBrowser";
 import { ProvisioningSection } from "@/components/ranges/ProvisioningSection";
@@ -47,7 +48,7 @@ import { formatRelative, formatWhen } from "@/lib/format";
 import { ANYWHERE } from "@/lib/perimeter";
 import { chartColor, isPollingState, stateLabel } from "@/lib/states";
 
-type TabId = "overview" | "provisioning" | "activity" | "configuration";
+type TabId = "overview" | "simulation" | "provisioning" | "activity" | "configuration";
 
 const DOT_COLOR: Record<string, string> = {
   slate: "bg-slate-400",
@@ -74,6 +75,7 @@ export function RangeDetailPage() {
   const [tab, setTab] = useState<TabId>("overview");
   const listLogs = useCallback(() => listRangeLogs(rangeId), [rangeId]);
   const readLog = useCallback((logId: string, offset: number) => readRangeLog(rangeId, logId, offset), [rangeId]);
+  const simulations = useSimulations(rangeId);
 
   /** Show the log of a command that just started. */
   function follow(logId?: string | null) {
@@ -304,6 +306,14 @@ export function RangeDetailPage() {
       <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
         <TabList>
           <Tab value="overview">Overview</Tab>
+          <Tab value="simulation">
+            Adversary Simulation
+            {simulations.running > 0 ? (
+              <LiveDot />
+            ) : simulations.simulations && simulations.simulations.length > 0 ? (
+              <TabCount>{simulations.simulations.length}</TabCount>
+            ) : null}
+          </Tab>
           {provisioning.length > 0 ? (
             <Tab value="provisioning">
               Provisioning
@@ -372,6 +382,19 @@ export function RangeDetailPage() {
           </div>
         </TabPanel>
 
+        <TabPanel value="simulation" keepMounted>
+          <AdversarySimulationSection
+            rangeId={range.id}
+            servers={range.servers}
+            simulations={simulations.simulations}
+            listError={simulations.error}
+            canRun={canShare}
+            needsVpn={hasGateway}
+            onReload={simulations.reload}
+            onViewLog={follow}
+          />
+        </TabPanel>
+
         <TabPanel value="provisioning">
           <ProvisioningSection
             rangeId={range.id}
@@ -396,7 +419,7 @@ export function RangeDetailPage() {
                 selectId={followLog}
                 refreshKey={`${range.state}-${followLog ?? ""}`}
                 onFinished={() => void reload()}
-                empty="No build, update, share, or destroy has written a log for this range yet."
+                empty="No build, update, share, destroy, or simulation has written a log for this range yet."
               />
             </div>
             <HistoryCard history={range.history} />

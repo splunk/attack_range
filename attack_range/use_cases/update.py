@@ -28,6 +28,7 @@ from .provision import (
     ProvisionOutputBoundary,
     ProvisionOutputDto,
     interruption_message,
+    moved_on,
     record_failure,
 )
 from .deploy_services import deploy_services
@@ -211,6 +212,12 @@ class Update:
             except BaseException as error:
                 record_failure(self._store, record, RangeState.BUILD_FAILED, interruption_message(error))
                 raise
+            current = moved_on(self._store, record)
+            if current is not None:
+                self._present(
+                    input_dto, current, success=False, output=result.output, error=current.error, changes=tuple(changes)
+                )
+                return
             record = record.transition(RangeState.BUILT, outputs=outputs)
             self._store.update(record)
             self._present(input_dto, record, success=True, output=result.output, changes=tuple(changes))

@@ -1,36 +1,111 @@
+---
+
+# Technique, guid, and input arguments reach PowerShell through environment variables, so
+# no value is ever parsed as PowerShell code.
 - set_fact:
-    technique: "{{ item.technique }}"
+    technique: "{{ item.technique | default('') }}"
     atomic_test_guid: "{{ item.guid | default('') }}"
+    atomic_input_args: "{{ item.input_args | default({}) }}"
     ar_atomic_red_team_ansible_execution_timeout: "{{ (ar_atomic_red_team_timeout_seconds | int) + (ar_atomic_red_team_ansible_timeout_buffer_seconds | int) }}"
+    art_execution_log: C:\AtomicRedTeam\atc_execution.csv
+    art_invoke_preamble: |
+      $ErrorActionPreference = "Continue"
+      Import-Module "C:\AtomicRedTeam\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1" -Force
+      $params = @{ AtomicTechnique = $env:AR_ATOMIC_TECHNIQUE; PathToAtomicsFolder = "C:\AtomicRedTeam\atomics" }
+      if ($env:AR_ATOMIC_GUID) { $params.TestGuids = @($env:AR_ATOMIC_GUID) }
+      $inputArgs = @{}
+      (ConvertFrom-Json $env:AR_ATOMIC_INPUT_ARGS).PSObject.Properties | ForEach-Object { $inputArgs[$_.Name] = [string]$_.Value }
+      if ($inputArgs.Count -gt 0) { $params.InputArgs = $inputArgs }
+
+- name: Find the technique of atomic test {{ atomic_test_guid }}
+  win_shell: |
+    $match = Get-ChildItem "C:\AtomicRedTeam\atomics" -Recurse -Filter "T*.yaml" |
+      Select-String -SimpleMatch -Pattern $env:AR_ATOMIC_GUID -List | Select-Object -First 1
+    if (-not $match) { Write-Error "no atomic test has guid $env:AR_ATOMIC_GUID"; exit 1 }
+    Split-Path (Split-Path $match.Path -Parent) -Leaf
+  environment:
+    AR_ATOMIC_GUID: "{{ atomic_test_guid }}"
+  register: art_resolved_technique
+  ignore_errors: true
+  when: technique | length == 0 and atomic_test_guid | length > 0
+
+- set_fact:
+    technique: "{{ art_resolved_technique.stdout | trim }}"
+  when: technique | length == 0 and art_resolved_technique is succeeded and art_resolved_technique is not skipped
 
 - debug:
     var: technique
 
+- name: Count the rows already in the execution log
+  win_shell: |
+    if (Test-Path $env:AR_ART_LOG) { @(Import-Csv $env:AR_ART_LOG).Count } else { 0 }
+  environment:
+    AR_ART_LOG: "{{ art_execution_log }}"
+  register: art_log_rows_before
+  changed_when: false
+  ignore_errors: true
+  when: technique | length > 0
+
 - name: Get requirements for Atomic Red Team Technique
   win_shell: |
-    Import-Module "C:\AtomicRedTeam\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1" -Force
-    Invoke-AtomicTest "{{ technique }}"{% if atomic_test_guid | length > 0 %} -TestGuids "{{ atomic_test_guid }}"{% endif %} -GetPrereqs
+    {{ art_invoke_preamble }}
+    Invoke-AtomicTest @params -GetPrereqs
+  environment: &art_environment
+    AR_ATOMIC_TECHNIQUE: "{{ technique }}"
+    AR_ATOMIC_GUID: "{{ atomic_test_guid }}"
+    AR_ATOMIC_INPUT_ARGS: "{{ atomic_input_args | to_json }}"
   register: requirements
   ignore_errors: True
   timeout: 600
+  when: technique | length > 0
 
 - block:
   - name: Run specified Atomic Red Team Technique
     win_shell: |
-      Import-Module "C:\AtomicRedTeam\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1" -Force
-      Invoke-AtomicTest "{{ technique }}"{% if atomic_test_guid | length > 0 %} -TestGuids "{{ atomic_test_guid }}"{% endif %} -Confirm:$false -TimeoutSeconds {{ ar_atomic_red_team_timeout_seconds }} -ExecutionLogPath C:\AtomicRedTeam\atc_execution.csv
+      {{ art_invoke_preamble }}
+      Invoke-AtomicTest @params -Confirm:$false -TimeoutSeconds {{ ar_atomic_red_team_timeout_seconds | int }} -ExecutionLogPath "{{ art_execution_log }}"
+    environment: *art_environment
     register: output_art
     ignore_errors: True
-    timeout: "{{ ar_atomic_red_team_ansible_execution_timeout }}"
+    timeout: "{{ ar_atomic_red_team_ansible_execution_timeout | int }}"
 
   always:
   - name: Cleanup after execution
     win_shell: |
-      Import-Module "C:\AtomicRedTeam\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1" -Force
-      Invoke-AtomicTest "{{ technique }}"{% if atomic_test_guid | length > 0 %} -TestGuids "{{ atomic_test_guid }}"{% endif %} -Cleanup
+      {{ art_invoke_preamble }}
+      Invoke-AtomicTest @params -Cleanup
+    environment: *art_environment
     register: cleanup
     ignore_errors: True
     timeout: 300
+  when: technique | length > 0
+
+- name: Read the tests this execution logged
+  win_shell: |
+    $rows = @()
+    if (Test-Path $env:AR_ART_LOG) { $rows = @(Import-Csv $env:AR_ART_LOG | Select-Object -Skip ([int]$env:AR_ART_LOG_SKIP)) }
+    $tests = @($rows | ForEach-Object {
+      [ordered]@{
+        technique = $_.Technique
+        test_number = $_."Test Number"
+        test_name = $_."Test Name"
+        guid = $_.GUID
+        exit_code = $_.ExitCode
+        executed_at = $_."Execution Time (UTC)"
+      }
+    })
+    ConvertTo-Json -InputObject $tests -Compress -Depth 3
+  environment:
+    AR_ART_LOG: "{{ art_execution_log }}"
+    AR_ART_LOG_SKIP: "{{ art_log_rows_before.stdout | default('0') | trim | int }}"
+  register: art_logged_tests
+  changed_when: false
+  ignore_errors: true
+  when: technique | length > 0
 
 - include_tasks: record_atomic_execution_result.yml
-  when: output_art is defined
+  vars:
+    art_execution: "{{ output_art if (technique | length > 0) else {'failed': true, 'rc': -1, 'msg': 'no atomic test has guid ' ~ atomic_test_guid, 'stderr': art_resolved_technique.stderr | default('')} }}"
+    art_prereqs: "{{ requirements | default({}) }}"
+    art_cleanup: "{{ cleanup | default({}) }}"
+    art_tests: "{{ art_logged_tests.stdout | default('[]') }}"

@@ -34,6 +34,14 @@ from api.models import (
     RangeLogPath,
     RangePath,
     ShareBody,
+    AtomicIndexView,
+    AtomicsPath,
+    AtomicsQuery,
+    AtomicTechniqueView,
+    SimulationBody,
+    SimulationListResponse,
+    SimulationPath,
+    SimulationView,
     StagedUploadPath,
     StagedUploadResponse,
     TemplateBody,
@@ -72,6 +80,11 @@ from api.service import (
     get_template,
     list_templates,
     share,
+    simulate,
+    atomic_technique,
+    atomic_index,
+    list_simulations,
+    get_simulation,
     source_directory,
     staged_chunk,
     staged_status,
@@ -314,6 +327,57 @@ def _routes() -> APIBlueprint:
         `build_failed`. Its `provisioning` shows how each server and role ended.
         """
         return reprovision(path.range_id, body.servers)
+
+    @api.post("/ranges/<range_id>/simulations", summary="Run an adversary simulation", tags=[_RANGES],
+              responses={"202": SimulationView, "400": ErrorResponse, "404": ErrorResponse, "409": ErrorResponse})
+    def start_simulation(path: RangePath, body: SimulationBody):
+        """Run Atomic Red Team on one server of a built range.
+
+        Send a MITRE ATT&CK `technique` and the `guids` of the atomic tests to run, as `GET /atomics/{technique}`
+        lists them. Without `guids` every atomic test runs. `repository` and `branch` choose where the atomics
+        come from, and `input_args` are passed to `Invoke-AtomicTest -InputArgs`.
+        The atomic test itself stops after 5 minutes. The range keeps its state.
+        The response is `202` with the simulation `running`. Poll `GET /ranges/{range_id}/simulations/{simulation_id}`
+        for `succeeded` or `failed` and the results, or follow `log_id`.
+        On AWS and Azure the WireGuard tunnel must be up.
+        """
+        return simulate(
+            path.range_id, body.server, body.technique, body.guids, body.repository, body.branch, body.input_args
+        )
+
+    @api.get("/atomics", summary="List techniques with atomic tests", tags=[_RANGES],
+             responses={"200": AtomicIndexView, "400": ErrorResponse, "404": ErrorResponse, "502": ErrorResponse})
+    def list_atomic_techniques(query: AtomicsQuery):
+        """Every technique that has atomic tests, grouped by tactic, with each test's name, guid, executor, and platforms.
+
+        Read from the CSV index of `repository` and `branch` on GitHub, by default redcanaryco/atomic-red-team on master.
+        """
+        return atomic_index(query.repository, query.branch)
+
+    @api.get("/atomics/<technique>", summary="Get the atomic tests of a technique", tags=[_RANGES],
+             responses={"200": AtomicTechniqueView, "400": ErrorResponse, "404": ErrorResponse, "502": ErrorResponse})
+    def get_atomic_technique(path: AtomicsPath, query: AtomicsQuery):
+        """Return a technique's description from MITRE ATT&CK and its atomic tests.
+
+        They are read from `repository` and `branch` on GitHub, by default redcanaryco/atomic-red-team on master.
+        `404` when the repository has no atomics for the technique, `502` when GitHub cannot be reached.
+        """
+        return atomic_technique(path.technique, query.repository, query.branch)
+
+    @api.get("/ranges/<range_id>/simulations", summary="List adversary simulations", tags=[_RANGES],
+             responses={"200": SimulationListResponse, "404": ErrorResponse})
+    def list_range_simulations(path: RangePath):
+        """List the Atomic Red Team runs of a range, newest first.
+
+        Each result leaves out its output. `GET /ranges/{range_id}/simulations/{simulation_id}` returns it.
+        """
+        return list_simulations(path.range_id)
+
+    @api.get("/ranges/<range_id>/simulations/<simulation_id>", summary="Get an adversary simulation", tags=[_RANGES],
+             responses={"200": SimulationView, "404": ErrorResponse})
+    def get_range_simulation(path: SimulationPath):
+        """Return one Atomic Red Team run with the output of each technique or atomic test."""
+        return get_simulation(path.range_id, path.simulation_id)
 
     @api.post("/ranges/<range_id>/stop", summary="Stop a running command", tags=[_RANGES],
               responses={"200": ProvisionResponse, "400": ProvisionResponse, "404": ProvisionResponse})

@@ -175,8 +175,9 @@ class Build:
         self._finish(None, record, outputs, "")
 
     def _still_building(self, record: RangeRecord) -> bool:
-        """False once destroy has moved the range on, so a running build does not overwrite it."""
-        return self._store.get(record.id).state is RangeState.BUILDING
+        """False once stop, destroy, or a later run moved the range on, so a running build does not overwrite it."""
+        current = self._store.get(record.id)
+        return current.state is RangeState.BUILDING and current.history[-1:] == record.history[-1:]
 
     def _failure(self, record: RangeRecord, message: str) -> RangeRecord | None:
         if not self._still_building(record):

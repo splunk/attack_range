@@ -1,0 +1,208 @@
+[Docs](README.md)
+
+# Templates
+
+A template is a folder of YAML documents that describes a lab. This page lists the templates that ship with Attack Range and shows how to write your own. The [template reference](reference/README.md) lists every field.
+
+## Bundled templates
+
+The templates live in [`templates/<provider>/<name>`](../templates). The web console and the API name them `provider/name`.
+
+All bundled templates use the network `10.0.0.0/16`. The internet-facing segment `public` (`10.0.1.0/24`) holds the WireGuard gateway and NAT. The servers sit on the private segment `mgmt` (`10.0.2.0/24`), which reaches the internet through NAT. The perimeter is `0.0.0.0/0`. Narrow it with `--set` or in the build form (see [The perimeter](networking.md#the-perimeter)).
+
+### AWS (region `eu-west-2`)
+
+| Template | Servers | What it is for |
+|---|---|---|
+| [`aws/ar_aws_splunk_minimal`](../templates/aws/ar_aws_splunk_minimal) | `splunk` (Ubuntu 22.04, t3.xlarge) | Just a Splunk server with the Attack Range apps and add-ons |
+| [`aws/ar_aws_splunk_windows`](../templates/aws/ar_aws_splunk_windows) | `splunk`, `win` (Windows Server 2022) | Splunk plus a Windows server with Sysmon and the Universal Forwarder. Guacamole on the Splunk server gives browser RDP to `win`. |
+| [`aws/ar_aws_splunk_windows_domain`](../templates/aws/ar_aws_splunk_windows_domain) | `splunk`, `win-dc`, `win` | Active Directory: `win-dc` is a domain controller and `win` joins the domain |
+| [`aws/ar_aws_dfir_lab_apache_active_mq`](../templates/aws/ar_aws_dfir_lab_apache_active_mq) | `splunk`, `dc`, `activemq`, `backup`, `kali` | Incident-response lab: a domain with an ActiveMQ 5.18.2 server vulnerable to CVE-2023-46604, a Veeam backup server, and Kali |
+| [`aws/ar_aws_dfir_lab_bengal_seo`](../templates/aws/ar_aws_dfir_lab_bengal_seo) | `splunk`, `win`, `matomo`, `kali`, and a `website` managed service | A static website on AWS Amplify, tracked by a public Matomo server, plus Windows and Kali. Shows [managed services and outputs](reference/managed-service.md). |
+
+### Azure (region `westeurope`)
+
+| Template | Servers | What it is for |
+|---|---|---|
+| [`azure/ar_azure_splunk_windows`](../templates/azure/ar_azure_splunk_windows) | `splunk`, `win` | Splunk plus a Windows server |
+| [`azure/ar_azure_cisco_lab`](../templates/azure/ar_azure_cisco_lab) | `splunk`, `fmc`, `ftd`, `win` | Cisco Secure Firewall: a Management Center (FMCv) and a Threat Defense (FTDv) between an outside and an inside segment, with their events sent to Splunk over syslog |
+
+Templates with a Kali server need a one-time subscription to **Kali Linux** in the AWS Marketplace.
+
+The Cisco lab needs FMCv and FTDv images in your subscription. Upload them with [`upload azure`](images.md), then build with:
+
+```bash
+attack-range build templates/azure/ar_azure_cisco_lab \
+  --set 'fmc-azure.spec.azure.imageId=<FMC image id>' \
+  --set 'ftd-azure.spec.azure.imageId=<FTD image id>'
+```
+
+### What the servers get
+
+- **Splunk** is installed by [`ansible-role-for-splunk`](https://github.com/splunk/ansible-role-for-splunk). A second step of the same role deploys apps from the `attack-range-appbinaries` S3 bucket: the Attack Range add-on, the Windows, Sysmon, and Unix add-ons, CIM, ES Content Update, and Cisco Security Cloud. Log in to Splunk Web at `http://10.0.2.10:8000` as `admin` with your password.
+- **Windows servers** run `attack_range_windows`. It turns off Defender, enables PowerShell and command-line logging, installs Sysmon, the Universal Forwarder, and Atomic Red Team, and forwards the logs to Splunk.
+- **Guacamole** (`http://10.0.2.10:8080/guacamole`) offers RDP to the Windows servers in the browser. Log in as `admin` with your password.
+
+See [Ansible roles](ansible-roles.md) for each role's variables.
+
+## Writing a template
+
+Start by copying a bundled template:
+
+```bash
+cp -r templates/aws/ar_aws_splunk_windows my_lab
+attack-range build my_lab
+```
+
+### Folder layout
+
+```text
+my_lab/
+├── ar.network.yaml                       # Network
+├── ar.network-binding.aws.yaml           # NetworkBinding for AWS
+├── ar.network-binding.azure.yaml         # NetworkBinding for Azure (optional)
+├── splunk.server.yaml                    # Server
+├── splunk.server-binding.aws.yaml        # ServerBinding for AWS
+├── win.server.yaml
+├── win.server-binding.aws.yaml
+├── user-data/                            # bootstrap files the servers name
+│   └── app.ps1
+└── content/                              # files of managed services
+    └── website/
+```
+
+Attack Range reads every `*.yaml` and `*.yml` file in the folder. File names don't matter, but `<name>.<kind>.<provider>.yaml` keeps a template readable. You can also put all documents into one file, separated by `---`.
+
+Each server needs one `ServerBinding` for the provider you build on. Bindings for other providers are ignored, so one folder can target AWS and Azure. Pass `--provider` when it does.
+
+### A minimal template
+
+This template creates one Ubuntu server on a private segment, reached through the VPN:
+
+```yaml
+apiVersion: v0.1
+kind: Network
+metadata:
+  name: lab
+spec:
+  addressSpace:
+    cidr: 10.0.0.0/16
+  zones:
+    - name: edge
+      exposure: internet
+    - name: private
+      exposure: private
+  segments:
+    - name: public
+      zone: edge
+      cidr: 10.0.1.0/24
+    - name: mgmt
+      zone: private
+      cidr: 10.0.2.0/24
+      filters: [internal]
+  gateways:
+    - name: internet
+      type: internet
+      attach: public
+    - name: egress
+      type: nat
+      attach: public
+      serves: [mgmt]
+  reachability:
+    - from: mgmt
+      to: internet
+      via: egress
+  filters:
+    - name: internal          # the VPN gateway reaches the servers from inside the VPC
+      rules:
+        - direction: ingress
+          protocol: any
+          sources: [10.0.0.0/16]
+        - direction: egress
+          protocol: any
+          destinations: [0.0.0.0/0]
+---
+apiVersion: v0.1
+kind: NetworkBinding
+metadata:
+  name: lab-aws
+spec:
+  network: lab
+  provider: aws
+  location: eu-west-2
+  realize:
+    network: vpc
+    segment: subnet
+    internet: internet-gateway
+    nat: nat-gateway
+    filter: security-group
+---
+apiVersion: v0.1
+kind: Server
+metadata:
+  name: linux
+spec:
+  network: lab
+  access:
+    username: ubuntu          # connects with the range's SSH key
+  interfaces:
+    - name: eth0
+      segment: mgmt
+      address: 10.0.2.20
+  services:
+    - name: SSH
+      scheme: ssh
+      username: ubuntu
+---
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: linux-aws
+spec:
+  server: linux
+  provider: aws
+  location: eu-west-2
+  realize:
+    server: instance
+    interface: network-interface
+  aws:
+    instanceType: t3.medium
+    ami_name_filter: ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*
+    ami_owner: "099720109477"
+    rootVolume:
+      sizeGiB: 30
+      type: gp3
+```
+
+Add `provisioning` steps to the server to install software. See [Provisioning](provisioning.md).
+
+### Things to get right
+
+- **Let the VPN gateway in.** Ansible connects from the WireGuard gateway, which sits inside the address space. A segment with filters needs a rule that admits the address space, like `internal` above. A segment without filters gets a default group that allows no inbound traffic.
+- **Private segments need NAT to install software.** Without a `nat` gateway and a `reachability` entry, servers on a private segment can't download packages.
+- **Pick addresses outside the reserved ones.** The first host address of each segment is its router, and a NAT gateway takes the next one on its segment. `auto` picks a free address for you. Fixed addresses are easier to use in role variables, such as the Splunk address that Windows forwards to.
+- **Windows servers use WinRM.** Set `access.password: $PASSWORD$` and `access.winrm`, and add a bootstrap script that enables WinRM. The bundled `win.ps1` does that. See [Bootstrap](reference/server.md#bootstrap).
+
+### Placeholders
+
+| Token | Replaced with |
+|---|---|
+| `$USER$` | Your user name from `config.yaml` |
+| `$PASSWORD$` | Your password from `config.yaml` |
+| `${server.<name>.privateIp}`, `${server.<name>.publicIp}` | A server's address, known after Terraform ran |
+| `${service.<name>.<attribute>}` | An attribute of a managed service, such as its URL |
+| `${output.<server>.<key>}` | A value a server's role published |
+
+`$USER$` and `$PASSWORD$` work in any document and bootstrap file. The `${...}` references work only in certain fields. See [References](reference/references.md).
+
+### Saving a template
+
+Templates you save in the web console, or with `POST /templates`, are stored in `~/.attack_range/templates/<name>/` and can be built by name. Templates in the repository's `templates/<provider>/` folder appear automatically as `provider/name`.
+
+### Keeping local values out of git
+
+Some fields hold values that only make sense in your account, such as the Azure image ids in the Cisco lab. `commit-replacements.yaml` lists such fields together with a neutral value. The pre-commit hook in `hooks/` writes the neutral value into the staged file and leaves your working copy alone. Enable the hook once:
+
+```bash
+git config core.hooksPath hooks
+```

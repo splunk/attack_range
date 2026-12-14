@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 from typing import Optional
 from uuid import UUID, uuid4
@@ -11,7 +10,6 @@ from attack_range.domain.value_objects.range_state import RangeState
 from attack_range.use_cases.provision import ProvisionOutputBoundary, ProvisionOutputDto, record_failure
 from attack_range.use_cases.stop import Stop, StopInputDto
 from attack_range_infrastructure.command import stream_command
-from attack_range_infrastructure.guests import AnsibleGuestProvisioner
 from attack_range_infrastructure.logs import FileLog, LogFolder, stop_marker
 from attack_range_infrastructure.processes import DirectoryCommandStopper
 from mocks.in_memory_range_store import InMemoryRangeStore
@@ -160,24 +158,15 @@ def test_the_range_stopper_marks_the_running_logs(home) -> None:
     assert log.stop_requested()
 
 
-def test_a_stopped_play_is_not_retried(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The play is killed, so it fails. The next attempt must not start."""
-    count = tmp_path / "runs"
-    log = FileLog()
-    path = tmp_path / "logs" / "20261208T120000Z-build.log"
-    log.open(path, "build", "lab")
-    script = tmp_path / "ansible-playbook"
-    script.write_text(
-        "#!/bin/sh\n"
-        f"n=0; [ -f {count} ] && n=$(cat {count}); n=$((n + 1)); echo $n > {count}\n"
-        f"touch {stop_marker(path)}\n"
-        "exit 2\n"
-    )
-    script.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setattr("attack_range_infrastructure.guests.time.sleep", lambda seconds: None)
+def test_a_stopped_run_does_not_overwrite_the_run_started_after_it() -> None:
+    """Stop, then provision again at once: the stopped run winds down later and must keep the new run."""
+    store = InMemoryRangeStore()
+    stopped_run = _stored(store, RangeState.BUILDING)
+    _stop(store, stopped_run.id, Stopper())
+    new_run = store.get(stopped_run.id).transition(RangeState.BUILDING)
+    store.update(new_run)
 
-    with pytest.raises(CommandStopped):
-        AnsibleGuestProvisioner(home, log=log)._ansible(tmp_path, "deploy", retry=False)
+    kept = record_failure(store, stopped_run, RangeState.BUILD_FAILED, "stopped")
 
-    assert count.read_text().strip() == "1"
+    assert kept.state is RangeState.BUILDING
+    assert store.get(stopped_run.id).state is RangeState.BUILDING

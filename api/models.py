@@ -352,6 +352,9 @@ class ServerView(BaseModel):
     username: str
     private_ip: str | None = None
     public_ip: str | None = None
+    platform: Literal["windows", "linux"] = Field(
+        "linux", description="windows when Ansible reaches the server over WinRM, otherwise linux"
+    )
     interfaces: list[str]
     services: list[ServiceView] = Field(default_factory=list)
 
@@ -390,6 +393,192 @@ class ProvisionBody(BaseModel):
     servers: list[str] = Field(min_length=1, description="Server names, as listed in the range's provisioning")
 
 
+class SimulationBody(BaseModel):
+    """An Atomic Red Team run on one server: a technique and the atomic tests of it to run."""
+
+    server: str = Field(description="Server to run the atomic tests on, as listed in the range's servers")
+    technique: str = Field(description="MITRE ATT&CK technique id, for example T1059.003")
+    guids: list[str] | None = Field(
+        None,
+        description="auto_generated_guid of each atomic test to run, as GET /atomics/{technique} lists them. "
+        "Leave it out to run every atomic test of the technique",
+    )
+    repository: str | None = Field(
+        None,
+        description="GitHub atomic-red-team repository the atomics come from. Defaults to "
+        "https://github.com/redcanaryco/atomic-red-team. A fork must keep the name atomic-red-team",
+    )
+    branch: str | None = Field(None, description="Branch of the repository. Defaults to master. Cannot contain '/'")
+    input_args: dict[str, str | int | float | bool] = Field(
+        default_factory=dict, description="Input arguments passed to Invoke-AtomicTest -InputArgs"
+    )
+
+class SimulationPath(BaseModel):
+    range_id: UUID
+    simulation_id: str
+
+
+class SimulationPhaseView(BaseModel):
+    """Output of the prerequisite or cleanup step of one atomic."""
+
+    return_code: int = -1
+    stdout: str = ""
+    stderr: str = ""
+    skipped: bool = False
+
+
+SimulationOutcome = Literal["succeeded", "errors", "failed", "timed_out", "not_run"]
+"""succeeded: exit code 0 and no error in the output. errors: exit code 0, but the test or its
+prerequisites printed errors. failed: non-zero exit code. not_run: Invoke-AtomicTest ran no test."""
+
+
+class SimulationTestView(BaseModel):
+    """One atomic test as Invoke-AtomicTest logged it."""
+
+    technique: str | None = None
+    test_number: str | None = None
+    test_name: str | None = None
+    guid: str | None = None
+    exit_code: str | None = None
+    executed_at: str | None = None
+    outcome: SimulationOutcome | None = None
+
+
+class SimulationIssueView(BaseModel):
+    """An error found in the output of an atomic test, its prerequisites, or its cleanup."""
+
+    source: Literal["execution", "prerequisites", "cleanup"]
+    test: str | None = Field(None, description="Test it belongs to, as TECHNIQUE-NUMBER, when the output says")
+    message: str
+    error_id: str | None = Field(None, description="PowerShell FullyQualifiedErrorId")
+    category: str | None = Field(None, description="PowerShell CategoryInfo")
+    count: int = Field(1, description="Times the same error was printed")
+
+
+class SimulationResultView(BaseModel):
+    """How one technique or atomic test ran."""
+
+    technique: str
+    guid: str = ""
+    input_args: dict[str, Any] = Field(default_factory=dict)
+    success: bool = Field(description="The outcome is succeeded")
+    outcome: SimulationOutcome | None = None
+    issues: list[SimulationIssueView] = Field(default_factory=list)
+    failed: bool = False
+    timed_out: bool = False
+    return_code: int = -1
+    started_at: str = ""
+    finished_at: str = ""
+    duration: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    error: str = ""
+    tests: list[SimulationTestView] = Field(default_factory=list)
+    prereqs: SimulationPhaseView | None = None
+    cleanup: SimulationPhaseView | None = None
+
+
+class SimulationSummaryView(BaseModel):
+    """Outcomes per atomic test where Invoke-AtomicTest logged the tests, otherwise per run."""
+
+    total: int
+    tests: int
+    succeeded: int
+    errors: int = 0
+    failed: int
+    timed_out: int
+    not_run: int = 0
+
+
+class SimulationView(BaseModel):
+    """An Atomic Red Team run and, once it ended, its results."""
+
+    id: str
+    range_id: str
+    server: str
+    technique: str
+    guids: list[str] = Field(default_factory=list, description="Atomic tests chosen. Empty runs every test")
+    repository: str
+    repository_owner: str
+    branch: str
+    input_args: dict[str, str] = Field(default_factory=dict)
+    timeout_seconds: int = Field(description="Seconds Invoke-AtomicTest lets the atomic test run")
+    status: Literal["running", "succeeded", "failed", "interrupted"]
+    error: str | None = None
+    created_at: str
+    finished_at: str | None = None
+    log_id: str = Field(description="Command log to follow with GET /ranges/{range_id}/logs/{log_id}")
+    summary: SimulationSummaryView | None = None
+    results: list[SimulationResultView] = Field(default_factory=list)
+
+
+class AtomicsQuery(BaseModel):
+    repository: str | None = Field(None, description="GitHub atomic-red-team repository. Defaults to redcanaryco")
+    branch: str | None = Field(None, description="Branch of the repository. Defaults to master")
+
+
+class AtomicsPath(BaseModel):
+    technique: str = Field(description="MITRE ATT&CK technique id, for example T1059.003")
+
+
+class AtomicIndexTestView(BaseModel):
+    number: int
+    name: str
+    guid: str
+    executor: str = ""
+    platforms: list[str] = Field(default_factory=list, description="windows, linux, macos. Empty: another platform")
+
+
+class AtomicIndexTechniqueView(BaseModel):
+    technique: str
+    name: str
+    tactics: list[str]
+    tests: list[AtomicIndexTestView]
+
+
+class AtomicIndexView(BaseModel):
+    """Every technique with atomic tests in a repository."""
+
+    source: str
+    tactics: list[str] = Field(description="MITRE ATT&CK tactics, in kill-chain order")
+    techniques: list[AtomicIndexTechniqueView]
+
+
+class AtomicArgumentView(BaseModel):
+    name: str
+    description: str = ""
+    type: str = ""
+    default: str = ""
+
+
+class AtomicTestView(BaseModel):
+    """One atomic test of a technique, as its YAML declares it."""
+
+    number: int
+    guid: str
+    name: str
+    description: str = ""
+    platforms: list[str] = Field(default_factory=list)
+    executor: str = ""
+    elevation_required: bool = False
+    input_arguments: list[AtomicArgumentView] = Field(default_factory=list)
+
+
+class AtomicTechniqueView(BaseModel):
+    """A technique with its ATT&CK description and its atomic tests."""
+
+    technique: str
+    display_name: str
+    description: str | None = Field(None, description="Description from MITRE ATT&CK, as plain paragraphs")
+    url: str = Field(description="The technique on attack.mitre.org")
+    source: str = Field(description="The technique's folder in the atomic-red-team repository")
+    tests: list[AtomicTestView]
+
+
+class SimulationListResponse(BaseModel):
+    simulations: list[SimulationView]
+
+
 class RoleResultView(BaseModel):
     """How one Ansible role of a server ended in its last provisioning run."""
 
@@ -412,7 +601,7 @@ class ServerProvisioningView(BaseModel):
     )
     started_at: str | None = None
     finished_at: str | None = None
-    attempts: int = Field(0, description="Times the play ran. A failed play is tried again")
+    attempts: int = Field(0, description="Times the play ran")
     error: str | None = None
     roles: list[RoleResultView] = Field(default_factory=list)
     can_provision: bool = Field(description="The server has an address, so its roles can run again")

@@ -35,20 +35,28 @@
   register: _powershell_yaml
   changed_when: "'CHANGED' in _powershell_yaml.stdout"
 
-# -Force on the installers replaces an existing copy, so skip each one once installed.
+# -Force on the installers replaces only the part each one installs: the
+# invoke-atomicredteam module or the atomics folder.
 - name: Install Invoke-AtomicRedTeam
   win_shell: |
     IEX (IWR https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicredteam.ps1 -UseBasicParsing)
     Install-AtomicRedTeam -Force
-  args:
-    creates: C:\AtomicRedTeam\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1
+  when: art_needs_module_windows | bool
 
-- name: Install the Atomic Red Team atomics folder
+- name: Install the Atomic Red Team atomics folder from {{ art_atomics_source }}
   win_shell: |
     IEX (IWR 'https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicsfolder.ps1' -UseBasicParsing)
-    Install-AtomicsFolder -Force -RepoOwner redcanaryco -Branch master
-  args:
-    creates: C:\AtomicRedTeam\atomics
+    Install-AtomicsFolder -Force -RepoOwner $env:AR_ART_REPO_OWNER -Branch $env:AR_ART_BRANCH
+  environment:
+    AR_ART_REPO_OWNER: "{{ ar_atomic_red_team_repo_owner }}"
+    AR_ART_BRANCH: "{{ ar_atomic_red_team_branch }}"
+  when: art_needs_atomics_windows | bool
+
+- name: Record the source of the atomics folder
+  win_copy:
+    content: "{{ art_atomics_source }}"
+    dest: C:\AtomicRedTeam\atomics\.attack_range_source
+  when: art_needs_atomics_windows | bool
 
 - name: copy default powershell profile
   win_copy:

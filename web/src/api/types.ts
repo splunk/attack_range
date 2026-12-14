@@ -57,6 +57,8 @@ export type ServerView = {
   username: string;
   private_ip: string | null;
   public_ip: string | null;
+  /** windows when Ansible reaches the server over WinRM. Missing from older APIs. */
+  platform?: "windows" | "linux";
   interfaces: string[];
   services: ServiceView[];
 };
@@ -129,7 +131,7 @@ export type ServerProvisioningView = {
   status: ServerProvisioningStatus;
   started_at: string | null;
   finished_at: string | null;
-  /** Times the play ran. A failed play is tried again. */
+  /** Times the play ran. */
   attempts: number;
   error: string | null;
   roles: RoleResultView[];
@@ -296,4 +298,169 @@ export type StagedUpload = {
   complete: boolean;
   /** Where the received file is stored on the API server. */
   path: string;
+};
+
+export type SimulationStatus = "running" | "succeeded" | "failed" | "interrupted";
+
+/** What POST /ranges/{id}/simulations accepts. Without guids every atomic test of the technique runs. */
+export type SimulationBody = {
+  server: string;
+  technique: string;
+  guids?: string[];
+  /** GitHub atomic-red-team repository. Defaults to redcanaryco/atomic-red-team. */
+  repository?: string;
+  /** Defaults to master. */
+  branch?: string;
+  /** Passed to Invoke-AtomicTest -InputArgs. */
+  input_args?: Record<string, string>;
+};
+
+/** Output of the prerequisite or cleanup step of one atomic. */
+export type SimulationPhaseView = {
+  return_code: number;
+  stdout: string;
+  stderr: string;
+  skipped: boolean;
+};
+
+/**
+ * succeeded: exit code 0 and no error in the output. errors: exit code 0, but the test or its
+ * prerequisites printed errors. failed: non-zero exit code. not_run: Invoke-AtomicTest ran no test.
+ */
+export type SimulationOutcome = "succeeded" | "errors" | "failed" | "timed_out" | "not_run";
+
+/** An error found in the output of an atomic test, its prerequisites, or its cleanup. */
+export type SimulationIssueView = {
+  source: "execution" | "prerequisites" | "cleanup";
+  /** TECHNIQUE-NUMBER of the test, when the output says. */
+  test: string | null;
+  message: string;
+  /** PowerShell FullyQualifiedErrorId. */
+  error_id: string | null;
+  category: string | null;
+  count: number;
+};
+
+/** One atomic test as Invoke-AtomicTest logged it. */
+export type SimulationTestView = {
+  technique: string | null;
+  test_number: string | null;
+  test_name: string | null;
+  guid: string | null;
+  exit_code: string | null;
+  executed_at: string | null;
+  outcome?: SimulationOutcome | null;
+};
+
+/** How one technique or atomic test ran. */
+export type SimulationResultView = {
+  technique: string;
+  guid: string;
+  input_args: Record<string, unknown>;
+  success: boolean;
+  outcome?: SimulationOutcome | null;
+  issues?: SimulationIssueView[];
+  failed: boolean;
+  timed_out: boolean;
+  return_code: number;
+  started_at: string;
+  finished_at: string;
+  duration: string;
+  error: string;
+  tests: SimulationTestView[];
+  /** Output fields are only in GET /ranges/{id}/simulations/{simulation_id}, not in the list. */
+  stdout?: string;
+  stderr?: string;
+  prereqs?: SimulationPhaseView | null;
+  cleanup?: SimulationPhaseView | null;
+};
+
+/** Outcomes per atomic test where Invoke-AtomicTest logged the tests, otherwise per run. */
+export type SimulationSummaryView = {
+  total: number;
+  tests: number;
+  succeeded: number;
+  errors: number;
+  failed: number;
+  timed_out: number;
+  not_run: number;
+};
+
+/** An Atomic Red Team run and, once it ended, its results. */
+export type SimulationView = {
+  id: string;
+  range_id: string;
+  server: string;
+  technique: string;
+  /** Atomic tests chosen. Empty runs every test of the technique. */
+  guids: string[];
+  repository: string;
+  repository_owner: string;
+  branch: string;
+  input_args: Record<string, string>;
+  timeout_seconds: number;
+  status: SimulationStatus;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+  log_id: string;
+  summary: SimulationSummaryView | null;
+  results: SimulationResultView[];
+};
+
+export type SimulationListResponse = {
+  simulations: SimulationView[];
+};
+
+export type AtomicArgumentView = {
+  name: string;
+  description: string;
+  type: string;
+  default: string;
+};
+
+/** One atomic test of a technique, as its YAML declares it. */
+export type AtomicTestView = {
+  number: number;
+  guid: string;
+  name: string;
+  description: string;
+  platforms: string[];
+  executor: string;
+  elevation_required: boolean;
+  input_arguments: AtomicArgumentView[];
+};
+
+/** A technique with its ATT&CK description and its atomic tests. */
+export type AtomicTechniqueView = {
+  technique: string;
+  display_name: string;
+  description: string | null;
+  url: string;
+  source: string;
+  tests: AtomicTestView[];
+};
+
+export type AtomicIndexTestView = {
+  number: number;
+  name: string;
+  guid: string;
+  executor: string;
+  /** windows, linux, macos. Empty when the test runs elsewhere, for example in a cloud. */
+  platforms: string[];
+};
+
+export type AtomicIndexTechniqueView = {
+  technique: string;
+  name: string;
+  tactics: string[];
+  tests: AtomicIndexTestView[];
+};
+
+/** Every technique with atomic tests in a repository. */
+export type AtomicIndexView = {
+  source: string;
+  /** MITRE ATT&CK tactics in kill-chain order. */
+  tactics: string[];
+  techniques: AtomicIndexTechniqueView[];
 };

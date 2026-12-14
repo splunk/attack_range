@@ -18,7 +18,7 @@ from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
 from .deploy_services import deploy_services
-from .provision import ProvisionOutputBoundary, ProvisionOutputDto, interruption_message, record_failure
+from .provision import ProvisionOutputBoundary, ProvisionOutputDto, interruption_message, moved_on, record_failure
 from .provision_guests import provision_guests
 
 _PROVISIONABLE = frozenset({RangeState.BUILT, RangeState.BUILD_FAILED})
@@ -119,6 +119,10 @@ class Reprovision:
         except BaseException as error:
             record_failure(self._store, record, RangeState.BUILD_FAILED, interruption_message(error))
             raise
+        current = moved_on(self._store, record)
+        if current is not None:
+            self._present(input_dto, current, success=False, error=current.error)
+            return
         failed = self._failed_elsewhere(cyber_range, record.id)
         if failed:
             message = f"provisioning of {', '.join(failed)} failed earlier. Provision {'it' if len(failed) == 1 else 'them'} again"

@@ -49,8 +49,6 @@ from attack_range_infrastructure.terraform.wireguard import (
     prepare_ansible,
 )
 
-# A play that fails is run this many times before the build stops.
-ATTEMPTS = 3
 # The gateway may still be booting. Unreachable attempts wait this long, then count as a failure.
 SSH_WAIT = 300
 RETRY_PAUSE = 10
@@ -414,33 +412,24 @@ class AnsibleGuestProvisioner(GuestProvisioner):
     def _ansible(self, directory: Path, action: str, *, retry: bool) -> None:
         """Run one gateway play.
 
-        A failed play is tried `ATTEMPTS` times. While `retry` is set, a gateway that
-        does not accept SSH yet is tried again until `SSH_WAIT` seconds have passed.
+        A failed play is not run again. While `retry` is set, a gateway that does not
+        accept SSH yet is tried again until `SSH_WAIT` seconds have passed.
         """
         command = [
             "ansible-playbook", "-i", "inventory.yml", "provision.yml",
             "-e", "@vars.yml", "-e", f"wireguard_action={action}",
         ]
         deadline = time.monotonic() + SSH_WAIT
-        task_attempt = 0
-        detail = ""
         title = f"ansible-playbook wireguard {action}"
         while True:
-            label = title if task_attempt == 0 else f"{title} (retry {task_attempt})"
-            completed = self._run(directory, command, label)
+            completed = self._run(directory, command, title)
             if completed.returncode == 0:
                 return
-            detail = completed.stdout.strip()
             if retry and _host_unreachable(completed) and time.monotonic() < deadline:
                 self.log.line("wireguard gateway is not reachable yet, retrying")
                 time.sleep(RETRY_PAUSE)
                 continue
-            task_attempt += 1
-            if task_attempt < ATTEMPTS:
-                self.log.line(f"{title} failed, retrying ({task_attempt + 1}/{ATTEMPTS})")
-                time.sleep(RETRY_PAUSE)
-                continue
-            raise ProvisionerError(f"could not provision the wireguard gateway: {detail}")
+            raise ProvisionerError(f"could not provision the wireguard gateway: {completed.stdout.strip()}")
 
     def _provision_together(
         self,
@@ -527,20 +516,12 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         log: ProvisionLog | None = None,
         attempts: "_Attempts | None" = None,
     ) -> None:
-        """Run one command up to `ATTEMPTS` times. Raise when every attempt fails."""
-        detail = ""
-        for attempt in range(ATTEMPTS):
-            if attempts is not None:
-                attempts.count += 1
-            label = title if attempt == 0 else f"{title} (retry {attempt})"
-            completed = self._run(directory, command, label, log)
-            if completed.returncode == 0:
-                return
-            detail = completed.stdout.strip()
-            if attempt + 1 < ATTEMPTS:
-                self.log.line(f"{title} failed, retrying ({attempt + 2}/{ATTEMPTS})")
-                time.sleep(RETRY_PAUSE)
-        raise ProvisionerError(f"{title} failed: {detail}")
+        """Run one command once. Raise when it fails."""
+        if attempts is not None:
+            attempts.count += 1
+        completed = self._run(directory, command, title, log)
+        if completed.returncode != 0:
+            raise ProvisionerError(f"{title} failed: {completed.stdout.strip()}")
 
     def _run(
         self, directory: Path, command: list[str], title: str, log: ProvisionLog | None = None

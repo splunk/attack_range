@@ -1,5 +1,17 @@
 ---
 
+# The atomics folder records the repository and branch it was installed from. A run that asks
+# for another source installs the atomics folder again. A folder without the record was
+# installed from the default source.
+- name: Set the wanted atomics source
+  set_fact:
+    art_atomics_source: "{{ ar_atomic_red_team_repo_owner }}/{{ ar_atomic_red_team_branch }}"
+
+- name: Refuse a branch Install-AtomicsFolder cannot download
+  fail:
+    msg: "ar_atomic_red_team_branch '{{ ar_atomic_red_team_branch }}' cannot contain '/'"
+  when: "'/' in ar_atomic_red_team_branch"
+
 # Check and install Atomic Red Team on Linux
 - name: Check if Atomic Red Team atomics folder is already installed (Linux)
   become: true
@@ -17,14 +29,24 @@
   changed_when: false
   when: ansible_distribution=="Ubuntu"
 
-- name: Set fact for Atomic Red Team installation needed (Linux)
+- name: Read the source of the installed atomics folder (Linux)
+  become: true
+  slurp:
+    src: /root/AtomicRedTeam/atomics/.attack_range_source
+  register: art_source_linux
+  failed_when: false
+  when: ansible_distribution=="Ubuntu" and art_atomics_installed_linux.stat.exists | default(false)
+
+- name: Decide what to install (Linux)
   set_fact:
-    art_needs_installation_linux: "{{ (not (art_atomics_installed_linux.stat.exists | default(false))) or (not (art_module_installed_linux.stat.exists | default(false))) }}"
-  changed_when: false
+    art_needs_module_linux: "{{ not (art_module_installed_linux.stat.exists | default(false)) }}"
+    art_needs_atomics_linux: >-
+      {{ not (art_atomics_installed_linux.stat.exists | default(false))
+         or (((art_source_linux.content | b64decode | trim) if art_source_linux.content is defined else 'redcanaryco/master') != art_atomics_source) }}
   when: ansible_distribution=="Ubuntu"
 
 - include_tasks: "install_atomic_red_team_linux.yml"
-  when: ansible_distribution=="Ubuntu" and art_needs_installation_linux | bool
+  when: ansible_distribution=="Ubuntu" and (art_needs_module_linux | bool or art_needs_atomics_linux | bool)
 
 # Check and install Atomic Red Team on Windows
 - name: Check if Atomic Red Team atomics folder is already installed (Windows)
@@ -41,14 +63,23 @@
   changed_when: false
   when: ansible_distribution is match "Microsoft Windows"
 
-- name: Set fact for Atomic Red Team installation needed (Windows)
+- name: Read the source of the installed atomics folder (Windows)
+  slurp:
+    src: C:\AtomicRedTeam\atomics\.attack_range_source
+  register: art_source_windows
+  failed_when: false
+  when: ansible_distribution is match "Microsoft Windows" and art_atomics_installed_windows.stat.exists | default(false)
+
+- name: Decide what to install (Windows)
   set_fact:
-    art_needs_installation_windows: "{{ (not (art_atomics_installed_windows.stat.exists | default(false))) or (not (art_module_installed_windows.stat.exists | default(false))) }}"
-  changed_when: false
+    art_needs_module_windows: "{{ not (art_module_installed_windows.stat.exists | default(false)) }}"
+    art_needs_atomics_windows: >-
+      {{ not (art_atomics_installed_windows.stat.exists | default(false))
+         or (((art_source_windows.content | b64decode | trim) if art_source_windows.content is defined else 'redcanaryco/master') != art_atomics_source) }}
   when: ansible_distribution is match "Microsoft Windows"
 
 - include_tasks: "install_atomic_red_team_win.yml"
-  when: ansible_distribution is match "Microsoft Windows" and art_needs_installation_windows | bool
+  when: ansible_distribution is match "Microsoft Windows" and (art_needs_module_windows | bool or art_needs_atomics_windows | bool)
 
 - include_tasks: "stage_atomic_files.yml"
   when: ar_atomic_red_team_atomic_files | length > 0

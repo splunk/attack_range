@@ -137,17 +137,17 @@ def test_each_server_is_recorded_with_its_roles_and_attempts(
 ) -> None:
     monkeypatch.setattr("attack_range_infrastructure.guests.RETRY_PAUSE", 0)
     RangeKeyPair(home.keys_dir(domain_range.id)).ensure()
-    guests = _Plays(home, fail={"win-dc"}, flaky={"splunk"})
+    guests = _Plays(home, fail={"win-dc"})
 
     with pytest.raises(ProvisionerError):
         guests.provision_servers(domain_range, ADDRESSES)
 
     results = guests.provisioning(domain_range.id)
     assert results["splunk"].status == "succeeded"
-    assert results["splunk"].attempts == 2
+    assert results["splunk"].attempts == 1
     assert [role.status for role in results["splunk"].roles] == ["succeeded", "succeeded"]
     assert results["win-dc"].status == "failed"
-    assert results["win-dc"].attempts == 3
+    assert results["win-dc"].attempts == 1
     assert results["win-dc"].error == "attack_range_domain_controller / second : install: boom"
     assert [role.role for role in results["win-dc"].roles] == ["attack_range_windows", "attack_range_domain_controller"]
     assert results["win"].status == "not_started"

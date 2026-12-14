@@ -21,6 +21,7 @@ from attack_range_infrastructure.guests import AnsibleGuestProvisioner
 from attack_range_infrastructure.logs import FileLog
 from attack_range_infrastructure.processes import DirectoryCommandStopper
 from attack_range_infrastructure.services import ContentServiceDeployer
+from attack_range_infrastructure.simulations import AtomicSimulations
 from attack_range_infrastructure.storage import (
     AttackRangeHome,
     FileCyberRangeRepository,
@@ -68,6 +69,7 @@ class Container(containers.DeclarativeContainer):
     operator = providers.Singleton(CliOperator)
     guests = providers.Factory(AnsibleGuestProvisioner, home=home, log=log, operator=operator)
     services = providers.Factory(ContentServiceDeployer, home=home, log=log)
+    simulations = providers.Singleton(AtomicSimulations, home=home, log=log)
     output_boundary = providers.Singleton(CliProvisionPresenter)
     list_output_boundary = providers.Singleton(CliListPresenter)
 

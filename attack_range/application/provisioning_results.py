@@ -27,7 +27,7 @@ class RoleResult:
 class ServerProvisioning:
     """The latest provisioning run of one server.
 
-    `attempts` counts the times its play ran; a failed play is tried again. `roles` lists the
+    `attempts` counts the times its play ran. `roles` lists the
     roles in the order the server declares them.
     """
 

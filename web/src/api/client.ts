@@ -14,6 +14,11 @@ import type {
   LoginResponse,
   ProvisionResult,
   RangeDetail,
+  AtomicIndexView,
+  AtomicTechniqueView,
+  SimulationBody,
+  SimulationListResponse,
+  SimulationView,
   UpdateAccepted,
   TemplateDetail,
   TemplateListResponse,
@@ -275,6 +280,29 @@ export async function updateRemove(
 /** Run the Ansible roles of `servers` again. Documents and infrastructure stay as they are. */
 export async function provisionServers(rangeId: string, servers: string[]): Promise<UpdateAccepted | ProvisionResult> {
   return update(`/ranges/${rangeId}/provision`, { servers });
+}
+
+/** Start an Atomic Red Team run on one server. The answer is the simulation, still running. */
+export function startSimulation(rangeId: string, body: SimulationBody): Promise<SimulationView> {
+  return ok<SimulationView>(`/ranges/${rangeId}/simulations`, { method: "POST", body: JSON.stringify(body) });
+}
+
+/** Every technique with atomic tests, with its tactics and tests, from the chosen atomic-red-team repository. */
+export function listAtomics(repository?: string, branch?: string): Promise<AtomicIndexView> {
+  return ok<AtomicIndexView>(`/atomics${query({ repository, branch })}`);
+}
+
+/** A technique's ATT&CK description and atomic tests, from the chosen atomic-red-team repository. */
+export function getAtomicTechnique(technique: string, repository?: string, branch?: string): Promise<AtomicTechniqueView> {
+  return ok<AtomicTechniqueView>(`/atomics/${encodeURIComponent(technique)}${query({ repository, branch })}`);
+}
+
+export function listSimulations(rangeId: string): Promise<SimulationListResponse> {
+  return ok<SimulationListResponse>(`/ranges/${rangeId}/simulations`);
+}
+
+export function getSimulation(rangeId: string, simulationId: string): Promise<SimulationView> {
+  return ok<SimulationView>(`/ranges/${rangeId}/simulations/${simulationId}`);
 }
 
 export async function listImages(): Promise<ImageListResponse> {

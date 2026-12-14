@@ -53,17 +53,30 @@ class ProvisionOutputBoundary(abc.ABC):
         pass
 
 
-def record_failure(store: RangeStore, record: RangeRecord, failed: RangeState, message: str) -> RangeRecord:
-    """Move a range into a failed state and store it.
+def moved_on(store: RangeStore, record: RangeRecord) -> Optional[RangeRecord]:
+    """The stored range when another command changed its state since `record` was stored, else None.
 
-    When another command moved the stored range on meanwhile, for example `stop` or
-    `destroy --force`, the stored range is kept and returned unchanged.
+    The last state change is compared, not only the state. A stopped build that winds down
+    after a new run made the range `building` again sees a different change than its own.
     """
     try:
         current = store.get(record.id)
     except RangeNotFound:
-        current = record
-    if current.state is not record.state:
+        return None
+    if current.history[-1:] != record.history[-1:]:
+        return current
+    return None
+
+
+def record_failure(store: RangeStore, record: RangeRecord, failed: RangeState, message: str) -> RangeRecord:
+    """Move a range into a failed state and store it.
+
+    When another command moved the stored range on meanwhile, for example `stop`,
+    `destroy --force`, or a new run started after a stop, the stored range is kept and
+    returned unchanged.
+    """
+    current = moved_on(store, record)
+    if current is not None:
         return current
     record = record.transition(failed, message)
     store.update(record)

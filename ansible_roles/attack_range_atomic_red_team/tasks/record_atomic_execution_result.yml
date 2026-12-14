@@ -1,20 +1,42 @@
 ---
 
+# Expects art_execution (the registered test run), and optionally art_prereqs, art_cleanup
+# (the registered prerequisite and cleanup runs), and art_tests (JSON rows of the execution log).
+# Every field is a single expression, so command output is kept as it is and never templated again.
 - name: Record atomic execution result
   set_fact:
-    ar_atomic_red_team_execution_results: >-
-      {{ ar_atomic_red_team_execution_results | default([]) + [{
-        'technique': technique,
-        'guid': atomic_test_guid | default(''),
-        'success': (
-          not (output_art.failed | default(false) | bool)
-          and (output_art.rc | default(1) | int) == 0
-        ),
-        'failed': output_art.failed | default(false) | bool,
-        'return_code': output_art.rc | default(-1) | int,
-        'stdout': output_art.stdout | default(''),
-        'stderr': output_art.stderr | default(''),
-        'stdout_lines': output_art.stdout_lines | default([]),
-        'stderr_lines': output_art.stderr_lines | default([]),
-        'error': output_art.msg | default('')
-      }] }}
+    ar_atomic_red_team_execution_results: "{{ ar_atomic_red_team_execution_results | default([]) + [art_result_entry] }}"
+  vars:
+    art_run: "{{ art_execution | default({}) }}"
+    art_prereq_run: "{{ art_prereqs | default({}) }}"
+    art_cleanup_run: "{{ art_cleanup | default({}) }}"
+    # The JSON text may already arrive parsed as a list.
+    art_tests_value: "{{ art_tests | default([]) }}"
+    art_failed: "{{ art_run.failed | default(false) | bool }}"
+    art_result_entry:
+      technique: "{{ technique }}"
+      guid: "{{ atomic_test_guid | default('') }}"
+      input_args: "{{ atomic_input_args | default({}) }}"
+      success: "{{ (not (art_failed | bool)) and (art_run.rc | default(1) | int) == 0 }}"
+      failed: "{{ art_failed | bool }}"
+      timed_out: "{{ ([art_run.stdout | default(''), art_run.stderr | default(''), art_run.msg | default('')] | join('\n')) is search('timed out', ignorecase=True) }}"
+      return_code: "{{ art_run.rc | default(-1) | int }}"
+      started_at: "{{ art_run.start | default('') }}"
+      finished_at: "{{ art_run.end | default('') }}"
+      duration: "{{ art_run.delta | default('') }}"
+      stdout: "{{ art_run.stdout | default('') }}"
+      stderr: "{{ art_run.stderr | default('') }}"
+      stdout_lines: "{{ art_run.stdout_lines | default([]) }}"
+      stderr_lines: "{{ art_run.stderr_lines | default([]) }}"
+      error: "{{ art_run.msg | default('') }}"
+      tests: "{{ art_tests_value if art_tests_value is not string else ((art_tests_value | trim | from_json) if (art_tests_value | trim).startswith('[') else []) }}"
+      prereqs:
+        return_code: "{{ art_prereq_run.rc | default(-1) | int }}"
+        stdout: "{{ art_prereq_run.stdout | default('') }}"
+        stderr: "{{ art_prereq_run.stderr | default('') }}"
+        skipped: "{{ art_prereq_run.skipped | default(false) | bool }}"
+      cleanup:
+        return_code: "{{ art_cleanup_run.rc | default(-1) | int }}"
+        stdout: "{{ art_cleanup_run.stdout | default('') }}"
+        stderr: "{{ art_cleanup_run.stderr | default('') }}"
+        skipped: "{{ art_cleanup_run.skipped | default(false) | bool }}"
