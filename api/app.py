@@ -695,7 +695,9 @@ def run_destroy_operation(
         with operations_lock:
             if attack_range_id in running_operations:
                 del running_operations[attack_range_id]
-    except Exception as e:
+    # Cloud provider helpers call sys.exit(1) on errors (e.g. expired credentials). Catch
+    # SystemExit too, otherwise this thread dies silently and the range stays "destroying".
+    except (Exception, SystemExit) as e:
         with operations_lock:
             running_operations[attack_range_id]["status"] = "failed"
             running_operations[attack_range_id]["end_time"] = datetime.now().isoformat()

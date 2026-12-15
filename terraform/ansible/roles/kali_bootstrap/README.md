@@ -15,11 +15,14 @@ Attack Range uses it directly and does not install it from Ansible Galaxy.
 3. Runs a non-interactive `full-upgrade` through `/usr/local/sbin/kali-bootstrap-apt`, which
    repairs (`dpkg --configure -a`, `apt-get --fix-broken install`) and retries up to 3 times,
    keeping existing config files. Full apt output goes to `/var/log/kali_bootstrap.log`.
-4. Installs the Kali metapackages in `kali_bootstrap_metapackages` (default `kali-linux-headless`).
-5. Configures DHCP for every Ethernet interface with systemd-networkd. Kali renames the NIC
+4. Installs systemd-boot into the EFI partition (including the `EFI/BOOT` fallback path GCE
+   boots from) and registers the Kali kernel. The GCE image's original GRUB loader can't boot
+   the upgraded system, so without this the VM stops in the UEFI firmware menu after rebooting.
+5. Installs the Kali metapackages in `kali_bootstrap_metapackages` (default `kali-linux-headless`).
+6. Configures DHCP for every Ethernet interface with systemd-networkd. Kali renames the NIC
    (`ens4` becomes `eth0`) and the Debian image's netplan config stops applying, so without
    this the VM comes back from the reboot with no network.
-6. Reboots and checks that the host now reports Kali.
+7. Reboots and checks that the host now reports Kali.
 
 Expect the conversion to add roughly 15–30 minutes to the build.
 

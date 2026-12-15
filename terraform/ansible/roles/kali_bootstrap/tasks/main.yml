@@ -74,16 +74,11 @@
       loop_control:
         label: "{{ item.path }}"
 
-    - name: Keep GRUB as the only boot loader (block systemd-boot)
-      ansible.builtin.copy:
-        dest: /etc/apt/preferences.d/kali-bootstrap-no-systemd-boot
-        mode: "0644"
-        content: |
-          # Managed by attack_range kali_bootstrap. GCE Debian images boot with GRUB;
-          # the Kali upgrade otherwise pulls in systemd-boot, which installs itself into the ESP.
-          Package: systemd-boot
-          Pin: release a=*
-          Pin-Priority: -1
+    # An earlier version pinned systemd-boot out; that left fresh builds unbootable.
+    - name: Remove the old systemd-boot pin
+      ansible.builtin.file:
+        path: /etc/apt/preferences.d/kali-bootstrap-no-systemd-boot
+        state: absent
 
     - name: Point apt at the Kali repository
       ansible.builtin.copy:
@@ -140,6 +135,40 @@
       async: "{{ kali_bootstrap_apt_timeout }}"
       poll: 30
       changed_when: true
+
+    # After the upgrade the GCE image's original GRUB EFI loader no longer boots the system
+    # (the GRUB packages are upgraded without reinstalling it), and the VM stops in the UEFI
+    # firmware menu. systemd-boot installs itself into the ESP (including the EFI/BOOT fallback
+    # path GCE boots from) and registers each Kali kernel, which is what gives a bootable VM.
+    - name: Install systemd-boot as the EFI boot loader
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/kali-bootstrap-apt install systemd-boot
+      changed_when: true
+
+    - name: Install systemd-boot into the ESP and register installed kernels
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          bootctl install --graceful
+          for k in /boot/vmlinuz-*kali*; do
+            v="${k#/boot/vmlinuz-}"
+            kernel-install add "$v" "$k" "/boot/initrd.img-$v" 2>/dev/null || kernel-install add "$v" "$k"
+          done
+          bootctl list --no-pager
+        executable: /bin/bash
+      register: kali_bootstrap_bootctl
+      changed_when: true
+
+    - name: Check the EFI fallback boot path is systemd-boot
+      ansible.builtin.command:
+        cmd: bootctl status --no-pager
+      register: kali_bootstrap_bootctl_status
+      changed_when: false
+      failed_when: false
+
+    - name: Show boot loader status
+      ansible.builtin.debug:
+        msg: "{{ kali_bootstrap_bootctl_status.stdout_lines | default([]) }}"
 
     - name: Remove leftover Debian 12 packages before installing Kali metapackages
       ansible.builtin.command:
