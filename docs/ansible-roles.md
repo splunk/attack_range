@@ -27,6 +27,7 @@ Any other role works the same way, from Ansible Galaxy (`role` alone) or from a 
 | [`attack_range_matomo`](#attack_range_matomo) | Ubuntu 24.04 | Matomo web analytics with TLS |
 | [`attack_range_cisco_fmc`](#attack_range_cisco_fmc) | Controller | Configures Cisco FMC and registers FTD |
 | [`attack_range_splunk_syslog`](#attack_range_splunk_syslog) | Splunk server | Syslog inputs for Cisco events |
+| [`attack_range_enterprise_security`](#attack_range_enterprise_security) | Splunk server | Installs Splunk Enterprise Security |
 
 The Splunk server itself uses Splunk's [`ansible-role-for-splunk`](https://github.com/splunk/ansible-role-for-splunk) (`role: splunk`, `rolePath: roles/splunk`). The bundled templates run it twice: once with `deployment_task: check_splunk.yml` to install Splunk, and once with `deployment_task: configure_apps.yml` to deploy apps from S3.
 
@@ -167,6 +168,20 @@ Adds a `syslog` index and syslog inputs to the Attack Range add-on on a Splunk s
 | 1514 | `cisco:ftd:syslog` |
 
 It also lets Splunk bind ports below 1024. Run it after Splunk is installed.
+
+## attack_range_enterprise_security
+
+Source: [`ansible_roles/attack_range_enterprise_security`](../ansible_roles/attack_range_enterprise_security)
+
+Installs Splunk Enterprise Security on a Splunk server and runs `essinstall`. Run it after Splunk is installed. It skips the install when ES is already present. ES is licensed, so the role copies the package from the controller instead of S3. It looks for `ar_enterprise_security_file` in `/app/apps` (the Docker Compose mount), `$PWD/apps`, and `~/.attack_range/apps`.
+
+| Variable | Meaning |
+|---|---|
+| `ar_enterprise_security_password` | Password of the Splunk `admin` user |
+| `ar_enterprise_security_file` | File name of the ES package, such as `splunk-enterprise-security_851.spl` |
+| `ar_enterprise_security_path` | Absolute path of the package on the controller. Skips the folder search. |
+| `ar_enterprise_security_apps_folders` | Folders searched for the package |
+| `ar_enterprise_security_force` | Install even when ES is already on the server |
 
 ## The WireGuard gateway role
 

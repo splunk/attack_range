@@ -16,6 +16,8 @@ x-attack-range-volumes: &attack-range-volumes
   - ../templates:/app/templates:ro
   # Local VHDs for `upload azure` (paths in requests are paths inside the container: /app/custom_images/...)
   - ../custom_images:/app/custom_images:ro
+  # Licensed Splunk apps such as Enterprise Security, read by roles on the controller (/app/apps/...)
+  - ../apps:/app/apps:ro
   # AWS credentials and config; writable so SSO token refreshes can be cached
   - ${HOME}/.aws:/root/.aws
   # Azure CLI writes session and token cache files, so it must be writable

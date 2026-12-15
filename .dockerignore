@@ -41,3 +41,4 @@ docker
 # v6: the web console is built from web/ by docker/Dockerfile.web
 web
 custom_images
+apps

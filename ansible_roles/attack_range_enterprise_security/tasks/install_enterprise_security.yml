@@ -1,0 +1,109 @@
+---
+
+- name: Find the Enterprise Security package on the controller
+  ansible.builtin.set_fact:
+    _es_package: >-
+      {{ ar_enterprise_security_path
+         if ar_enterprise_security_path | length > 0
+         else lookup('ansible.builtin.first_found',
+                     {'files': [ar_enterprise_security_file],
+                      'paths': ar_enterprise_security_apps_folders,
+                      'skip': true}) }}
+
+- name: Fail when the Enterprise Security package is missing
+  ansible.builtin.fail:
+    msg: >-
+      {{ ar_enterprise_security_file }} was not found in
+      {{ ar_enterprise_security_apps_folders | join(', ') }}.
+      Download it from Splunkbase into the apps/ folder of the attack_range checkout,
+      or set ar_enterprise_security_path.
+  when: _es_package | length == 0
+
+# The ML Toolkit and Python for Scientific Computing conflict with the versions ES ships.
+- name: Remove apps that conflict with Enterprise Security
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ ar_enterprise_security_splunkd_port }}/services/apps/local/{{ item }}"
+    method: DELETE
+    user: admin
+    password: "{{ ar_enterprise_security_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    status_code: [200, 404]
+    timeout: 300
+  loop:
+    - Splunk_ML_Toolkit
+    - Splunk_SA_Scientific_Python_linux_x86_64
+  register: _es_conflicts
+  changed_when: _es_conflicts.status == 200
+
+- name: Copy Enterprise Security to the server
+  ansible.builtin.copy:
+    src: "{{ _es_package }}"
+    dest: /tmp/es_app.tgz
+    owner: "{{ ar_enterprise_security_splunk_user }}"
+    mode: "0644"
+
+- name: Install Enterprise Security via REST
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ ar_enterprise_security_splunkd_port }}/services/apps/local"
+    method: POST
+    user: admin
+    password: "{{ ar_enterprise_security_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: form-urlencoded
+    body:
+      name: /tmp/es_app.tgz
+      update: "true"
+      filename: "true"
+    status_code: [200, 201]
+    timeout: 600
+  no_log: true
+
+- name: Restart Splunk
+  ansible.builtin.service:
+    name: "{{ ar_enterprise_security_splunk_service }}"
+    state: restarted
+
+- name: Wait for splunkd
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ ar_enterprise_security_splunkd_port }}/services/server/info"
+    user: admin
+    password: "{{ ar_enterprise_security_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    timeout: 30
+  register: _es_splunkd
+  retries: 40
+  delay: 15
+  until: _es_splunkd.status == 200
+  no_log: true
+
+- name: Run the Enterprise Security post-install setup
+  ansible.builtin.command:
+    # runuser keeps files splunkd writes owned by the splunk user. become_user would need
+    # temp files shared with that user, which async does not allow under pipelining.
+    argv:
+      - runuser
+      - -u
+      - "{{ ar_enterprise_security_splunk_user }}"
+      - --
+      - "{{ ar_enterprise_security_splunk_home }}/bin/splunk"
+      - search
+      - "| essinstall --ssl_enablement auto"
+      - -auth
+      - "admin:{{ ar_enterprise_security_password }}"
+  async: "{{ ar_enterprise_security_essinstall_timeout }}"
+  poll: 30
+  register: _es_essinstall
+  no_log: true
+
+- name: Restart Splunk after the setup
+  ansible.builtin.service:
+    name: "{{ ar_enterprise_security_splunk_service }}"
+    state: restarted
+
+- name: Remove the Enterprise Security package
+  ansible.builtin.file:
+    path: /tmp/es_app.tgz
+    state: absent

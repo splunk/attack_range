@@ -1,0 +1,21 @@
+---
+
+- name: Check if Enterprise Security is installed
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ ar_enterprise_security_splunkd_port }}/services/apps/local/SplunkEnterpriseSecuritySuite"
+    method: GET
+    user: admin
+    password: "{{ ar_enterprise_security_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    status_code: [200, 404]
+    timeout: 30
+  register: _es_check
+  retries: 10
+  delay: 15
+  until: _es_check.status in [200, 404]
+  no_log: true
+
+- name: Install Enterprise Security
+  ansible.builtin.include_tasks: install_enterprise_security.yml
+  when: _es_check.status == 404 or ar_enterprise_security_force | bool

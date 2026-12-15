@@ -15,6 +15,7 @@ All bundled templates use the network `10.0.0.0/16`. The internet-facing segment
 | Template | Servers | What it is for |
 |---|---|---|
 | [`aws/ar_aws_splunk_minimal`](../templates/aws/ar_aws_splunk_minimal) | `splunk` (Ubuntu 22.04, t3.xlarge) | Just a Splunk server with the Attack Range apps and add-ons |
+| [`aws/ar_aws_splunk_enterprise_security`](../templates/aws/ar_aws_splunk_enterprise_security) | `splunk` (Ubuntu 22.04, t3.2xlarge) | The minimal Splunk server plus Splunk Enterprise Security. Needs the ES package in `apps/` (see below). |
 | [`aws/ar_aws_splunk_windows`](../templates/aws/ar_aws_splunk_windows) | `splunk`, `win` (Windows Server 2022) | Splunk plus a Windows server with Sysmon and the Universal Forwarder. Guacamole on the Splunk server gives browser RDP to `win`. |
 | [`aws/ar_aws_splunk_windows_domain`](../templates/aws/ar_aws_splunk_windows_domain) | `splunk`, `win-dc`, `win` | Active Directory: `win-dc` is a domain controller and `win` joins the domain |
 | [`aws/ar_aws_dfir_lab_apache_active_mq`](../templates/aws/ar_aws_dfir_lab_apache_active_mq) | `splunk`, `dc`, `activemq`, `backup`, `kali` | Incident-response lab: a domain with an ActiveMQ 5.18.2 server vulnerable to CVE-2023-46604, a Veeam backup server, and Kali |
@@ -41,6 +42,7 @@ attack-range build templates/azure/ar_azure_cisco_lab \
 
 - **Splunk** is installed by [`ansible-role-for-splunk`](https://github.com/splunk/ansible-role-for-splunk). A second step of the same role deploys apps from the `attack-range-appbinaries` S3 bucket: the Attack Range add-on, the Windows, Sysmon, and Unix add-ons, CIM, ES Content Update, and Cisco Security Cloud. Log in to Splunk Web at `http://10.0.2.10:8000` as `admin` with your password.
 - **Windows servers** run `attack_range_windows`. It turns off Defender, enables PowerShell and command-line logging, installs Sysmon, the Universal Forwarder, and Atomic Red Team, and forwards the logs to Splunk.
+- **Enterprise Security** is installed by `attack_range_enterprise_security` in `ar_aws_splunk_enterprise_security`. ES is licensed, so it is not in the S3 bucket: download the package from Splunkbase into the `apps/` folder of your checkout (for example `apps/splunk-enterprise-security_851.spl`) before you build. Docker Compose mounts that folder at `/app/apps`. The role uploads the package, installs it, and runs `essinstall`, which takes 15 to 20 minutes.
 - **Guacamole** (`http://10.0.2.10:8080/guacamole`) offers RDP to the Windows servers in the browser. Log in as `admin` with your password.
 
 See [Ansible roles](ansible-roles.md) for each role's variables.

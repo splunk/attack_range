@@ -1,0 +1,26 @@
+---
+
+ar_enterprise_security_password: changeme123!
+
+# Enterprise Security package (.spl or .tgz) on the controller. Download it from Splunkbase,
+# it is licensed and not in the attack-range-appbinaries bucket.
+ar_enterprise_security_file: splunk-enterprise-security_851.spl
+
+# Folders on the controller searched for ar_enterprise_security_file, first match wins.
+# Set ar_enterprise_security_path to an absolute path to skip the search.
+ar_enterprise_security_path: ""
+ar_enterprise_security_apps_folders:
+  - /app/apps                                    # docker compose mounts ../apps here
+  - "{{ lookup('env', 'PWD') }}/apps"           # CLI started from the attack_range checkout
+  - "{{ lookup('env', 'HOME') }}/.attack_range/apps"
+
+ar_enterprise_security_splunk_home: /opt/splunk
+ar_enterprise_security_splunk_user: splunk
+ar_enterprise_security_splunk_service: Splunkd
+ar_enterprise_security_splunkd_port: 8089
+
+# Install the package even when Enterprise Security is already on the server.
+ar_enterprise_security_force: false
+
+# essinstall runs for 10 to 20 minutes.
+ar_enterprise_security_essinstall_timeout: 2400
