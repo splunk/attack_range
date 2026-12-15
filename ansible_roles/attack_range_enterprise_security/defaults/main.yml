@@ -6,13 +6,11 @@ ar_enterprise_security_password: changeme123!
 # it is licensed and not in the attack-range-appbinaries bucket.
 ar_enterprise_security_file: splunk-enterprise-security_851.spl
 
-# Folders on the controller searched for ar_enterprise_security_file, first match wins.
-# Set ar_enterprise_security_path to an absolute path to skip the search.
+# Folder on the controller that holds ar_enterprise_security_file: the apps/ folder of the
+# attack_range checkout, which the provisioner passes in ATTACK_RANGE_APPS_DIR.
+# Set ar_enterprise_security_path to an absolute path of the package to use another file.
 ar_enterprise_security_path: ""
-ar_enterprise_security_apps_folders:
-  - /app/apps                                    # docker compose mounts ../apps here
-  - "{{ lookup('env', 'PWD') }}/apps"           # CLI started from the attack_range checkout
-  - "{{ lookup('env', 'HOME') }}/.attack_range/apps"
+ar_enterprise_security_apps_folder: "{{ lookup('ansible.builtin.env', 'ATTACK_RANGE_APPS_DIR') }}"
 
 ar_enterprise_security_splunk_home: /opt/splunk
 ar_enterprise_security_splunk_user: splunk

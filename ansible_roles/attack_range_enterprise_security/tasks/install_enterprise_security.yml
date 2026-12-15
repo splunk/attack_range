@@ -5,19 +5,22 @@
     _es_package: >-
       {{ ar_enterprise_security_path
          if ar_enterprise_security_path | length > 0
-         else lookup('ansible.builtin.first_found',
-                     {'files': [ar_enterprise_security_file],
-                      'paths': ar_enterprise_security_apps_folders,
-                      'skip': true}) }}
+         else (ar_enterprise_security_apps_folder ~ '/' ~ ar_enterprise_security_file) }}
+
+- name: Check the Enterprise Security package on the controller
+  ansible.builtin.stat:
+    path: "{{ _es_package }}"
+  delegate_to: localhost
+  become: false
+  register: _es_package_stat
 
 - name: Fail when the Enterprise Security package is missing
   ansible.builtin.fail:
     msg: >-
-      {{ ar_enterprise_security_file }} was not found in
-      {{ ar_enterprise_security_apps_folders | join(', ') }}.
-      Download it from Splunkbase into the apps/ folder of the attack_range checkout,
-      or set ar_enterprise_security_path.
-  when: _es_package | length == 0
+      {{ _es_package }} was not found on the controller.
+      Download {{ ar_enterprise_security_file }} from Splunkbase into the apps/ folder
+      of the attack_range checkout, or set ar_enterprise_security_path.
+  when: ar_enterprise_security_apps_folder | length == 0 or not _es_package_stat.stat.exists
 
 # The ML Toolkit and Python for Scientific Computing conflict with the versions ES ships.
 - name: Remove apps that conflict with Enterprise Security

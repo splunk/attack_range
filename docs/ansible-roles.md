@@ -173,14 +173,13 @@ It also lets Splunk bind ports below 1024. Run it after Splunk is installed.
 
 Source: [`ansible_roles/attack_range_enterprise_security`](../ansible_roles/attack_range_enterprise_security)
 
-Installs Splunk Enterprise Security on a Splunk server and runs `essinstall`. Run it after Splunk is installed. It skips the install when ES is already present. ES is licensed, so the role copies the package from the controller instead of S3. It looks for `ar_enterprise_security_file` in `/app/apps` (the Docker Compose mount), `$PWD/apps`, and `~/.attack_range/apps`.
+Installs Splunk Enterprise Security on a Splunk server and runs `essinstall`. Run it after Splunk is installed. It skips the install when ES is already present. ES is licensed, so the role copies the package from the controller instead of S3. It reads `ar_enterprise_security_file` from the `apps/` folder of the attack_range checkout, which the provisioner passes in `ATTACK_RANGE_APPS_DIR` (`/app/apps` in Docker, mounted from `../apps`).
 
 | Variable | Meaning |
 |---|---|
 | `ar_enterprise_security_password` | Password of the Splunk `admin` user |
 | `ar_enterprise_security_file` | File name of the ES package, such as `splunk-enterprise-security_851.spl` |
-| `ar_enterprise_security_path` | Absolute path of the package on the controller. Skips the folder search. |
-| `ar_enterprise_security_apps_folders` | Folders searched for the package |
+| `ar_enterprise_security_path` | Absolute path of the package on the controller, instead of `apps/<file>` |
 | `ar_enterprise_security_force` | Install even when ES is already on the server |
 
 ## The WireGuard gateway role

@@ -58,6 +58,9 @@ OUTPUTS_DIR = "outputs"
 RESULTS_DIR = "results"
 """Folder under `ansible/` where the results callback writes each server's role results."""
 RESULTS_ENV = "ATTACK_RANGE_RESULTS_DIR"
+APPS_ENV = "ATTACK_RANGE_APPS_DIR"
+APPS_DIR = Path(__file__).resolve().parent.parent / "apps"
+"""`apps/` of the attack_range checkout: licensed Splunk apps, such as Enterprise Security, that roles copy from the controller."""
 BUNDLED_ROLES = Path(__file__).resolve().parent / "config" / "roles"
 # Homebrew installs GNU tar as gtar. Ansible unarchive rejects macOS BSD tar.
 _GNU_TAR_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
@@ -534,6 +537,7 @@ class AnsibleGuestProvisioner(GuestProvisioner):
         # keeps those lines until the buffer fills.
         environment["PYTHONUNBUFFERED"] = "1"
         environment[RESULTS_ENV] = str(directory / RESULTS_DIR)
+        environment.setdefault(APPS_ENV, str(APPS_DIR))
         if self._gnu_tar_dir:
             path = environment.get("PATH", "")
             if self._gnu_tar_dir not in path.split(os.pathsep):

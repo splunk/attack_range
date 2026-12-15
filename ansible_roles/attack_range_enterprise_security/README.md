@@ -11,13 +11,12 @@ See `defaults/main.yml`:
 ```yaml
 ar_enterprise_security_password: changeme123!
 ar_enterprise_security_file: splunk-enterprise-security_851.spl
-ar_enterprise_security_path: ""          # absolute path, skips the folder search
-ar_enterprise_security_apps_folders:
-  - /app/apps
-  - "{{ lookup('env', 'PWD') }}/apps"
-  - "{{ lookup('env', 'HOME') }}/.attack_range/apps"
+ar_enterprise_security_apps_folder: "{{ lookup('ansible.builtin.env', 'ATTACK_RANGE_APPS_DIR') }}"
+ar_enterprise_security_path: ""          # absolute path of the package, overrides the folder
 ar_enterprise_security_force: false
 ```
+
+Attack Range sets `ATTACK_RANGE_APPS_DIR` to the `apps/` folder of its checkout (`/app/apps` in Docker).
 
 ## What This Role Does
 
