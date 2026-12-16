@@ -11,6 +11,7 @@ dependencies = [
     "azure-identity>=1.18.0,<2",
     "azure-mgmt-resource>=23.1.1,<24",
     "azure-mgmt-storage>=21.0.0",
+    "google-cloud-storage>=2.18,<4",
     "attrs>=26.1.0",
     "dependency-injector>=4.49.1",
     "rich>=15.0.0",

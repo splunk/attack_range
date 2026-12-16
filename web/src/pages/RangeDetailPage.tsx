@@ -27,6 +27,7 @@ import { PerimeterSection } from "@/components/perimeter/PerimeterSection";
 import { AdversarySimulationSection, useSimulations } from "@/components/ranges/AdversarySimulationSection";
 import { ServicesSection, serviceRows } from "@/components/ranges/ServicesSection";
 import { ConfigBrowser } from "@/components/ranges/ConfigBrowser";
+import { ExportSection } from "@/components/ranges/ExportSection";
 import { ProvisioningSection } from "@/components/ranges/ProvisioningSection";
 import { SharesSection } from "@/components/ranges/SharesSection";
 import { UpdateRangeDialog } from "@/components/ranges/UpdateRangeDialog";
@@ -48,7 +49,7 @@ import { formatRelative, formatWhen } from "@/lib/format";
 import { ANYWHERE } from "@/lib/perimeter";
 import { chartColor, isPollingState, stateLabel } from "@/lib/states";
 
-type TabId = "overview" | "simulation" | "provisioning" | "activity" | "configuration";
+type TabId = "overview" | "simulation" | "export" | "provisioning" | "activity" | "configuration";
 
 const DOT_COLOR: Record<string, string> = {
   slate: "bg-slate-400",
@@ -314,6 +315,7 @@ export function RangeDetailPage() {
               <TabCount>{simulations.simulations.length}</TabCount>
             ) : null}
           </Tab>
+          <Tab value="export">Export</Tab>
           {provisioning.length > 0 ? (
             <Tab value="provisioning">
               Provisioning
@@ -392,6 +394,16 @@ export function RangeDetailPage() {
             needsVpn={hasGateway}
             onReload={simulations.reload}
             onViewLog={follow}
+          />
+        </TabPanel>
+
+        <TabPanel value="export" keepMounted>
+          <ExportSection
+            rangeId={range.id}
+            rangeName={range.name}
+            servers={range.servers}
+            canExport={canShare}
+            needsVpn={hasGateway}
           />
         </TabPanel>
 
@@ -495,7 +507,7 @@ export function RangeDetailPage() {
 }
 
 function providerLabel(provider: string): string {
-  const known: Record<string, string> = { aws: "AWS", azure: "Azure", vmware: "VMware" };
+  const known: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "GCP", vmware: "VMware" };
   return known[provider] ?? provider;
 }
 

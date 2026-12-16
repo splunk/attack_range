@@ -4,7 +4,7 @@
 
 A Server is one guest attached to a [Network](network.md). It names segments. The [NetworkBinding](network-binding.md) realizes each segment as a subnet or a port group, and a [ServerBinding](server-binding.md) places this guest there.
 
-The same Server document can be bound to AWS, Azure, or VMware. Instance type, image, disk, and placement belong to the ServerBinding.
+The same Server document can be bound to AWS, Azure, GCP, or VMware. Instance type, image, disk, and placement belong to the ServerBinding.
 
 ## Envelope
 
@@ -22,7 +22,7 @@ The same Server document can be bound to AWS, Azure, or VMware. Instance type, i
 |---|---|---|
 | `network` | yes | `metadata.name` of the network. |
 | `access` | yes | Login identity for the guest. |
-| `interfaces` | yes | One or more attachments to segments. The first entry is the primary interface. |
+| `interfaces` | yes | One or more attachments to segments. The first entry is the primary interface. A GCP binding accepts exactly one. |
 | `bootstrap` | no | Guest bootstrap file. Delivery depends on the ServerBinding provider. |
 | `provisioning` | no | Ordered steps run on the guest after it accepts the connection in `access`. |
 | `services` | no | Services the web console lists for this server, with a link and credentials. |
@@ -80,9 +80,9 @@ A name in `filters` is a filter on `network`. The effective set and the perimete
 |---|---|---|
 | `bootstrap.userData` | yes, when `bootstrap` is set | File name of the guest bootstrap, including its extension. |
 
-The value is a file name such as `win.ps1` or `app-1.ps1`. It has an extension and no path separator. When `bootstrap` is omitted, a file named `<server>.<provider>.*` in [`attack_range_infrastructure/config/user_data`](../../attack_range_infrastructure/config/user_data) is used, so a server named `win` on Azure reads `win.azure.ps1`. A set name such as `win.ps1` is read from that same directory as `win.aws.ps1` or `win.azure.ps1` when that file exists. Any other name is read from `user-data/` next to the template documents. Attack Range hands the contents to the provider.
+The value is a file name such as `win.ps1` or `app-1.ps1`. It has an extension and no path separator. When `bootstrap` is omitted, a file named `<server>.<provider>.*` in [`attack_range_infrastructure/config/user_data`](../../attack_range_infrastructure/config/user_data) is used, so a server named `win` on Azure reads `win.azure.ps1`. A set name such as `win.ps1` is read from that same directory as `win.aws.ps1`, `win.azure.ps1`, or `win.gcp.ps1` when that file exists. Any other name is read from `user-data/` next to the template documents. Attack Range hands the contents to the provider.
 
-AWS delivers the file contents as instance user data. Azure delivers them as custom data. VMware v0.1 sets the guest address and hostname through guest customization and does not deliver `userData`. A template used on VMware already contains the guest setup.
+AWS delivers the file contents as instance user data. Azure delivers them as custom data. GCP delivers them as instance metadata: `windows-startup-script-ps1` on Windows, and `startup-script` (or `user-data` for a `#cloud-config` file) on Linux. VMware v0.1 sets the guest address and hostname through guest customization and does not deliver `userData`. A template used on VMware already contains the guest setup.
 
 ```yaml
 bootstrap:
@@ -187,6 +187,7 @@ The server names a segment. It does not name a subnet id or a port group. Attack
 |---|---|---|
 | `aws` | subnet | that subnet |
 | `azure` | subnet | that subnet |
+| `gcp` | subnetwork | that subnetwork |
 | `vmware` | port group | that port group |
 
 The primary interface uses the default route of its segment. A further interface is attached to its segment and installs no default route.

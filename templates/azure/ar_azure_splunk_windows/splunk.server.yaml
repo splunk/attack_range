@@ -65,10 +65,31 @@ spec:
           - name: cisco-security-cloud_372
             download_app_source: s3
             s3_object: cisco-security-cloud_372.tgz
+
+    - type: ansible
+      role: attack_range_guacamole
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_guacamole
+      vars:
+        ar_guacamole_password: $PASSWORD$
+        ar_guacamole_servers:
+          - name: win
+            protocol: rdp
+            hostname: 10.0.2.11
+            port: 3389
+            username: AzureAdmin
+            password: $PASSWORD$
   services:
     - name: Splunk Web
       scheme: http
       port: 8000
+      username: admin
+      password: $PASSWORD$
+    - name: Guacamole
+      scheme: http
+      port: 8080
+      path: /guacamole
       username: admin
       password: $PASSWORD$
 

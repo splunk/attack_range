@@ -1,4 +1,4 @@
-"""WireGuard gateway shared by the AWS and Azure renderers.
+"""WireGuard gateway shared by the AWS, Azure, and GCP renderers.
 
 Ansible provisions the guest from the role named on the server document. Deploy writes
 the gateway, then get_config fetches the client file, the same two passes Attack Range 2 uses.
@@ -70,7 +70,7 @@ def ansible_step(server: Server) -> AnsibleStep:
 
 
 CLIENT_NAME = "client1"
-PHYSICAL_INTERFACE = {"aws": "ens5", "azure": "eth0"}
+PHYSICAL_INTERFACE = {"aws": "ens5", "azure": "eth0", "gcp": "ens4"}
 
 
 def listen_port(server: Server) -> int:

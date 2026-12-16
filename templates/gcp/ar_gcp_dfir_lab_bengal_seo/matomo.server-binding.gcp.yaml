@@ -1,0 +1,19 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: matomo-gcp
+spec:
+  server: matomo
+  provider: gcp
+  location: europe-west2
+  realize:
+    server: compute-instance
+    interface: network-interface
+    public: external-ip
+  gcp:
+    machineType: e2-medium
+    imageProject: ubuntu-os-cloud
+    imageFamily: ubuntu-2404-lts-amd64
+    bootDisk:
+      sizeGiB: 30
+      type: pd-balanced

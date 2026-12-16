@@ -1,0 +1,13 @@
+apiVersion: v0.1
+kind: ManagedServiceBinding
+metadata:
+  name: website-gcp
+spec:
+  service: website
+  provider: gcp
+  location: europe-west2
+  # A public Cloud Storage bucket serves the files from storage.googleapis.com.
+  # Projects that enforce public access prevention must allow it for this bucket.
+  realize: storage-bucket-website
+  bucket:
+    indexDocument: index.html

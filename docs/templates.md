@@ -25,10 +25,21 @@ All bundled templates use the network `10.0.0.0/16`. The internet-facing segment
 
 | Template | Servers | What it is for |
 |---|---|---|
-| [`azure/ar_azure_splunk_windows`](../templates/azure/ar_azure_splunk_windows) | `splunk`, `win` | Splunk plus a Windows server |
+| [`azure/ar_azure_splunk_minimal`](../templates/azure/ar_azure_splunk_minimal) | `splunk` (Ubuntu 22.04, Standard_D4s_v3) | Just a Splunk server with the Attack Range apps and add-ons |
+| [`azure/ar_azure_splunk_enterprise_security`](../templates/azure/ar_azure_splunk_enterprise_security) | `splunk` (Ubuntu 22.04, Standard_D8s_v3) | The minimal Splunk server plus Splunk Enterprise Security. Needs the ES package in `apps/` (see below). |
+| [`azure/ar_azure_splunk_windows`](../templates/azure/ar_azure_splunk_windows) | `splunk`, `win` (Windows Server 2022) | Splunk plus a Windows server with Sysmon and the Universal Forwarder. Guacamole on the Splunk server gives browser RDP to `win`. |
+| [`azure/ar_azure_splunk_windows_domain`](../templates/azure/ar_azure_splunk_windows_domain) | `splunk`, `win-dc`, `win` | Active Directory: `win-dc` is a domain controller and `win` joins the domain |
+| [`azure/ar_azure_dfir_lab_apache_active_mq`](../templates/azure/ar_azure_dfir_lab_apache_active_mq) | `splunk`, `dc`, `activemq`, `backup`, `kali` | Incident-response lab: a domain with an ActiveMQ 5.18.2 server vulnerable to CVE-2023-46604, a Veeam backup server, and Kali |
+| [`azure/ar_azure_dfir_lab_bengal_seo`](../templates/azure/ar_azure_dfir_lab_bengal_seo) | `splunk`, `win`, `matomo`, `kali`, and a `website` managed service | A static website on an Azure Storage account, tracked by a public Matomo server, plus Windows and Kali |
 | [`azure/ar_azure_cisco_lab`](../templates/azure/ar_azure_cisco_lab) | `splunk`, `fmc`, `ftd`, `win` | Cisco Secure Firewall: a Management Center (FMCv) and a Threat Defense (FTDv) between an outside and an inside segment, with their events sent to Splunk over syslog |
 
-Templates with a Kali server need a one-time subscription to **Kali Linux** in the AWS Marketplace.
+Templates with a Kali server need a one-time subscription to **Kali Linux** in the AWS Marketplace. On Azure, accept the Kali image terms once per subscription:
+
+```bash
+az vm image terms accept --publisher kali-linux --offer kali --plan kali-2026-2
+```
+
+On Azure, the Windows admin account is `AzureAdmin`, because Azure does not allow `Administrator`. Use it for RDP and the domain logins.
 
 The Cisco lab needs FMCv and FTDv images in your subscription. Upload them with [`upload azure`](images.md), then build with:
 
@@ -38,11 +49,30 @@ attack-range build templates/azure/ar_azure_cisco_lab \
   --set 'ftd-azure.spec.azure.imageId=<FTD image id>'
 ```
 
+### GCP (region `europe-west2`)
+
+| Template | Servers | What it is for |
+|---|---|---|
+| [`gcp/ar_gcp_splunk_minimal`](../templates/gcp/ar_gcp_splunk_minimal) | `splunk` (Ubuntu 22.04, e2-standard-4) | Just a Splunk server with the Attack Range apps and add-ons |
+| [`gcp/ar_gcp_splunk_enterprise_security`](../templates/gcp/ar_gcp_splunk_enterprise_security) | `splunk` (Ubuntu 22.04, e2-standard-8) | The minimal Splunk server plus Splunk Enterprise Security. Needs the ES package in `apps/` (see below). |
+| [`gcp/ar_gcp_splunk_windows`](../templates/gcp/ar_gcp_splunk_windows) | `splunk`, `win` (Windows Server 2022) | Splunk plus a Windows server with Sysmon and the Universal Forwarder. Guacamole on the Splunk server gives browser RDP to `win`. |
+| [`gcp/ar_gcp_splunk_windows_domain`](../templates/gcp/ar_gcp_splunk_windows_domain) | `splunk`, `win-dc`, `win` | Active Directory: `win-dc` is a domain controller and `win` joins the domain |
+| [`gcp/ar_gcp_dfir_lab_apache_active_mq`](../templates/gcp/ar_gcp_dfir_lab_apache_active_mq) | `splunk`, `dc`, `activemq`, `backup`, `kali` | Incident-response lab: a domain with an ActiveMQ 5.18.2 server vulnerable to CVE-2023-46604, a Veeam backup server, and Kali |
+| [`gcp/ar_gcp_dfir_lab_bengal_seo`](../templates/gcp/ar_gcp_dfir_lab_bengal_seo) | `splunk`, `win`, `matomo`, `kali`, and a `website` managed service | A static website in a public Cloud Storage bucket, tracked by a public Matomo server, plus Windows and Kali |
+
+The GCP templates mirror the AWS ones. Set the project with `gcp.project` in the NetworkBinding, or leave it to `GOOGLE_CLOUD_PROJECT` or `gcloud config` (see [Getting started](getting-started.md#what-you-need)).
+
+On GCP, the Windows admin account is `Administrator`, as on AWS. GCP images ship with it turned off, so the bootstrap script `win.gcp.ps1` turns it on with your password.
+
+GCP has no public Kali image. The `kali` server boots Debian 12, and its startup script `kali.gcp.sh` converts it to Kali Rolling with `kali-linux-headless`. That takes about 20 minutes after the instance starts.
+
+The website in `ar_gcp_dfir_lab_bengal_seo` is a bucket anyone can read. A project or organization that enforces public access prevention blocks it.
+
 ### What the servers get
 
 - **Splunk** is installed by [`ansible-role-for-splunk`](https://github.com/splunk/ansible-role-for-splunk). A second step of the same role deploys apps from the `attack-range-appbinaries` S3 bucket: the Attack Range add-on, the Windows, Sysmon, and Unix add-ons, CIM, ES Content Update, and Cisco Security Cloud. Log in to Splunk Web at `http://10.0.2.10:8000` as `admin` with your password.
 - **Windows servers** run `attack_range_windows`. It turns off Defender, enables PowerShell and command-line logging, installs Sysmon, the Universal Forwarder, and Atomic Red Team, and forwards the logs to Splunk.
-- **Enterprise Security** is installed by `attack_range_enterprise_security` in `ar_aws_splunk_enterprise_security`. ES is licensed, so it is not in the S3 bucket: download the package from Splunkbase into the `apps/` folder of your checkout (for example `apps/splunk-enterprise-security_851.spl`) before you build. Docker Compose mounts that folder at `/app/apps`. The role uploads the package, installs it, and runs `essinstall`, which takes 15 to 20 minutes.
+- **Enterprise Security** is installed by `attack_range_enterprise_security` in `ar_aws_splunk_enterprise_security`, `ar_azure_splunk_enterprise_security`, and `ar_gcp_splunk_enterprise_security`. ES is licensed, so it is not in the S3 bucket: download the package from Splunkbase into the `apps/` folder of your checkout (for example `apps/splunk-enterprise-security_851.spl`) before you build. Docker Compose mounts that folder at `/app/apps`. The role uploads the package, installs it, and runs `essinstall`, which takes 15 to 20 minutes. It also turns on HTTPS, so Splunk Web is at `https://10.0.2.10:8000`.
 - **Guacamole** (`http://10.0.2.10:8080/guacamole`) offers RDP to the Windows servers in the browser. Log in as `admin` with your password.
 
 See [Ansible roles](ansible-roles.md) for each role's variables.
@@ -63,6 +93,7 @@ my_lab/
 ├── ar.network.yaml                       # Network
 ├── ar.network-binding.aws.yaml           # NetworkBinding for AWS
 ├── ar.network-binding.azure.yaml         # NetworkBinding for Azure (optional)
+├── ar.network-binding.gcp.yaml           # NetworkBinding for GCP (optional)
 ├── splunk.server.yaml                    # Server
 ├── splunk.server-binding.aws.yaml        # ServerBinding for AWS
 ├── win.server.yaml
@@ -75,7 +106,7 @@ my_lab/
 
 Attack Range reads every `*.yaml` and `*.yml` file in the folder. File names don't matter, but `<name>.<kind>.<provider>.yaml` keeps a template readable. You can also put all documents into one file, separated by `---`.
 
-Each server needs one `ServerBinding` for the provider you build on. Bindings for other providers are ignored, so one folder can target AWS and Azure. Pass `--provider` when it does.
+Each server needs one `ServerBinding` for the provider you build on. Bindings for other providers are ignored, so one folder can target AWS, Azure, and GCP. Pass `--provider` when it does.
 
 ### A minimal template
 

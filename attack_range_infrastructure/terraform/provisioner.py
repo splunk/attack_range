@@ -17,10 +17,11 @@ from attack_range_infrastructure.storage.home import AttackRangeHome
 from attack_range_infrastructure.storage.user_config import UserConfig, UserConfigError
 from attack_range_infrastructure.terraform.wireguard import WireGuardError
 
-from .backends import AzureBlobBackend, LocalBackend, S3Backend, TerraformBackend
+from .backends import AzureBlobBackend, GcsBackend, LocalBackend, S3Backend, TerraformBackend
 from .renderers.aws import AwsRenderer
 from .renderers.azure import AzureRenderer
 from .renderers.base import RenderError, Renderer
+from .renderers.gcp import GcpRenderer
 from .renderers.vmware import VmwareRenderer
 
 CONFIG_FILE = "main.tf.json"
@@ -32,11 +33,12 @@ class TerraformProvisioner(Provisioner):
     """Provisions a cyber range with Terraform.
 
     The code of a registered range goes to `ranges/<id>/terraform/` in the home folder. State
-    lives in S3 for AWS, in Azure Blob Storage for Azure, and next to the code for VMware,
+    lives in S3 for AWS, in Azure Blob Storage for Azure, in Cloud Storage for GCP, and next
+    to the code for VMware,
     unless `backends` says otherwise. Existing local state is copied into a new backend on
     the next init. A range without an id is planned in `plans/<name>-<provider>/` with local
     state and cannot be applied. Credentials come from the usual environment variables
-    (AWS_*, ARM_*, VSPHERE_*).
+    (AWS_*, ARM_*, GOOGLE_* and Application Default Credentials, VSPHERE_*).
     """
 
     def __init__(
@@ -53,11 +55,13 @@ class TerraformProvisioner(Provisioner):
         self.renderers: dict[Provider, Renderer] = renderers or {
             "aws": AwsRenderer(),
             "azure": AzureRenderer(),
+            "gcp": GcpRenderer(),
             "vmware": VmwareRenderer(),
         }
         self.backends: dict[Provider, TerraformBackend] = backends or {
             "aws": S3Backend(),
             "azure": AzureBlobBackend(),
+            "gcp": GcsBackend(),
             "vmware": LocalBackend(),
         }
 
@@ -122,12 +126,12 @@ class TerraformProvisioner(Provisioner):
         shutil.rmtree(self.directory(cyber_range), ignore_errors=True)
 
     def _with_key(self, cyber_range: CyberRange, named: CyberRange) -> CyberRange:
-        """Give an AWS or Azure range the key pair stored in its folder.
+        """Give an AWS, Azure, or GCP range the key pair stored in its folder.
 
-        AWS servers and the WireGuard gateway use it. Azure uses it for the gateway. A range
+        AWS servers and the WireGuard gateway use it. Azure and GCP use it for Linux servers and the gateway. A range
         that is only being planned keeps its key in the plan folder. A later render reuses it.
         """
-        if cyber_range.provider not in ("aws", "azure"):
+        if cyber_range.provider not in ("aws", "azure", "gcp"):
             return named
         public_key = RangeKeyPair(self._key_directory(cyber_range)).ensure()
         return dataclasses.replace(named, ssh_public_key=public_key)

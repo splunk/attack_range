@@ -42,6 +42,8 @@ from api.models import (
     SimulationListResponse,
     SimulationPath,
     SimulationView,
+    SplunkExportBody,
+    SplunkExportResponse,
     StagedUploadPath,
     StagedUploadResponse,
     TemplateBody,
@@ -81,6 +83,7 @@ from api.service import (
     list_templates,
     share,
     simulate,
+    export_splunk_events,
     atomic_technique,
     atomic_index,
     list_simulations,
@@ -298,7 +301,7 @@ def _routes() -> APIBlueprint:
     @api.post("/ranges/<range_id>/share", summary="Share a range", tags=[_RANGES],
               responses={"202": UpdateAccepted, "400": ProvisionResponse, "404": ProvisionResponse})
     def share_range(path: RangePath, body: ShareBody):
-        """Give someone their own WireGuard configuration for a built AWS or Azure range.
+        """Give someone their own WireGuard configuration for a built AWS, Azure, or GCP range.
 
         When the perimeter does not admit `source` yet, it is added, the same as a perimeter change.
         `0.0.0.0` opens the perimeter to every address.
@@ -322,7 +325,7 @@ def _routes() -> APIBlueprint:
     def provision_servers(path: RangePath, body: ProvisionBody):
         """Run the Ansible roles of the named servers again. Documents and infrastructure stay as they are.
 
-        The range must be `built` or `build_failed`, and on AWS and Azure the WireGuard tunnel must be up.
+        The range must be `built` or `build_failed`, and on AWS, Azure, and GCP the WireGuard tunnel must be up.
         The response is `202` while the range is `building`. Poll `GET /ranges/{range_id}` for `built` or
         `build_failed`. Its `provisioning` shows how each server and role ended.
         """
@@ -339,10 +342,24 @@ def _routes() -> APIBlueprint:
         The atomic test itself stops after 5 minutes. The range keeps its state.
         The response is `202` with the simulation `running`. Poll `GET /ranges/{range_id}/simulations/{simulation_id}`
         for `succeeded` or `failed` and the results, or follow `log_id`.
-        On AWS and Azure the WireGuard tunnel must be up.
+        On AWS, Azure, and GCP the WireGuard tunnel must be up.
         """
         return simulate(
             path.range_id, body.server, body.technique, body.guids, body.repository, body.branch, body.input_args
+        )
+
+    @api.post("/ranges/<range_id>/splunk/export", summary="Export raw events from Splunk", tags=[_RANGES],
+              responses={"200": SplunkExportResponse, "400": ErrorResponse, "404": ErrorResponse,
+                         "409": ErrorResponse, "502": ErrorResponse})
+    def export_splunk(path: RangePath, body: SplunkExportBody):
+        """Run a search on the Splunk server of a built range and return the `_raw` value of each event.
+
+        The search runs on the Splunk management API (port 8089) with the credentials of the server's
+        Splunk service. It runs synchronously and stops after `max_results` events.
+        On AWS, Azure, and GCP the WireGuard tunnel must be up.
+        """
+        return export_splunk_events(
+            path.range_id, body.search, body.earliest_time, body.latest_time, body.max_results, body.server
         )
 
     @api.get("/atomics", summary="List techniques with atomic tests", tags=[_RANGES],

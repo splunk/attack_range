@@ -1,4 +1,4 @@
-"""NetworkBinding document: realizes one Network on AWS, Azure, or VMware."""
+"""NetworkBinding document: realizes one Network on AWS, Azure, GCP, or VMware."""
 
 from typing import Annotated, Literal, Optional, Union
 
@@ -12,7 +12,7 @@ _FORBIDDEN_TAG_CHARACTERS = set("<>%&\\?/")
 
 
 def _check_tag_key(key: str) -> str:
-    if key.lower().startswith(("aws:", "azure")):
+    if key.lower().startswith(("aws:", "azure", "goog")):
         raise ValueError(f"tag key '{key}' uses a prefix reserved by the cloud provider")
     if forbidden := sorted(_FORBIDDEN_TAG_CHARACTERS.intersection(key)):
         raise ValueError(f"tag key '{key}' contains {' '.join(forbidden)}")
@@ -24,7 +24,7 @@ def _check_tag_key(key: str) -> str:
 TagKey = Annotated[str, StringConstraints(min_length=1, max_length=128), AfterValidator(_check_tag_key)]
 TagValue = Annotated[str, StringConstraints(max_length=256)]
 Tags = dict[TagKey, TagValue]
-"""Tags for every resource of the range. Keys follow the rules that AWS and Azure share."""
+"""Tags for every resource of the range. Keys follow the rules that AWS and Azure share; GCP turns them into lowercase labels."""
 
 
 class AwsNetworkRealize(SpecModel):
@@ -73,6 +73,36 @@ class AzureNetworkBindingSpec(SpecModel):
     azure: AzureNetworkSettings
 
 
+class GcpNetworkRealize(SpecModel):
+    """GCP resource kinds for the network functions.
+
+    `internet-gateway` is the VPC's default internet gateway, reached through a tagged route.
+    """
+
+    network: Literal["vpc-network"]
+    segment: Literal["subnetwork"]
+    internet: Optional[Literal["internet-gateway"]] = None
+    nat: Optional[Literal["cloud-nat"]] = None
+    filter: Optional[Literal["firewall-rule"]] = None
+
+
+class GcpNetworkSettings(SpecModel):
+    """GCP project of the range. Without it, the project comes from the environment or gcloud."""
+
+    project: Optional[str] = Field(None, pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+
+
+class GcpNetworkBindingSpec(SpecModel):
+    """NetworkBinding body for GCP. `location` is a region; tags become resource labels."""
+
+    network: Name
+    provider: Literal["gcp"]
+    location: str = Field(min_length=1)
+    tags: Tags = Field(default_factory=dict)
+    realize: GcpNetworkRealize
+    gcp: GcpNetworkSettings = Field(default_factory=GcpNetworkSettings)
+
+
 class VmwareNetworkRealize(SpecModel):
     """VMware mapping. v0.1 maps segments onto existing port groups and emits no network objects."""
 
@@ -115,7 +145,7 @@ class VmwareNetworkBindingSpec(SpecModel):
 
 
 NetworkBindingSpec = Annotated[
-    Union[AwsNetworkBindingSpec, AzureNetworkBindingSpec, VmwareNetworkBindingSpec],
+    Union[AwsNetworkBindingSpec, AzureNetworkBindingSpec, GcpNetworkBindingSpec, VmwareNetworkBindingSpec],
     Field(discriminator="provider"),
 ]
 

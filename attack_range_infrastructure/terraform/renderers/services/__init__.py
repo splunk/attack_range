@@ -11,6 +11,8 @@ from attack_range.domain.entities import ManagedService
 
 from ..base import RenderError, TerraformDocument
 from .aws_amplify import AmplifyAppRealizer
+from .azure_static_website import StorageStaticWebsiteRealizer
+from .gcp_bucket_website import BucketWebsiteRealizer
 
 
 class ServiceRealizer(Protocol):
@@ -21,6 +23,8 @@ class ServiceRealizer(Protocol):
 
 REALIZERS: dict[tuple[str, str], ServiceRealizer] = {
     ("aws", "amplify-app"): AmplifyAppRealizer(),
+    ("azure", "storage-static-website"): StorageStaticWebsiteRealizer(),
+    ("gcp", "storage-bucket-website"): BucketWebsiteRealizer(),
 }
 
 

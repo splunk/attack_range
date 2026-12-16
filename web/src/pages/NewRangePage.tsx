@@ -183,6 +183,7 @@ export function NewRangePage() {
                     <option value="">Only one in files</option>
                     <option value="aws">AWS</option>
                     <option value="azure">Azure</option>
+                    <option value="gcp">GCP</option>
                     <option value="vmware">VMware</option>
                   </SelectInput>
                 </Field>
@@ -252,7 +253,7 @@ export function NewRangePage() {
                       active={!localState}
                       onSelect={() => setLocalState(false)}
                       title="Remote"
-                      description="S3 or Azure Blob Storage. Recommended."
+                      description="S3, Azure Blob Storage, or Cloud Storage. Recommended."
                     />
                     <ChoiceCard
                       active={localState}

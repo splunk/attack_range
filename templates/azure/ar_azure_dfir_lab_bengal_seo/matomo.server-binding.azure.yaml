@@ -1,0 +1,20 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: matomo-azure
+spec:
+  server: matomo
+  provider: azure
+  location: westeurope
+  realize:
+    server: virtual-machine
+    interface: network-interface
+    public: public-ip
+  azure:
+    size: Standard_B2s
+    image_publisher: Canonical
+    image_offer: ubuntu-24_04-lts
+    image_sku: server
+    osDisk:
+      sizeGiB: 30
+      storageAccountType: StandardSSD_LRS

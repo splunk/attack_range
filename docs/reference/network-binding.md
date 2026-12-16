@@ -21,14 +21,15 @@ A [ServerBinding](server-binding.md) is a separate kind. It places a server into
 | Field | Required | Meaning |
 |---|---|---|
 | `network` | yes | `metadata.name` of the network to realize. |
-| `provider` | yes | `aws`, `azure`, or `vmware`. |
+| `provider` | yes | `aws`, `azure`, `gcp`, or `vmware`. |
 | `location` | yes | Provider location. The provider defines the legal values. |
 | `realize` | yes | Map from network functions to the provider resource kind that implements them. |
-| `tags` | no | Tags for every resource of the range. AWS and Azure only. See [Tags](../terraform.md#tags). |
+| `tags` | no | Tags for every resource of the range. AWS, Azure, and GCP only. See [Tags](../terraform.md#tags). |
 | `azure` | when `provider` is `azure` | Azure resource group. |
+| `gcp` | no | GCP project. |
 | `vmware` | when `provider` is `vmware` | Datacenter and the port group for each segment. |
 
-Azure and VMware require the block that matches `provider`. The other provider blocks are absent. AWS has no provider block.
+Azure and VMware require the block that matches `provider`. GCP's block is optional. The other provider blocks are absent. AWS has no provider block.
 
 ## `realize` keys
 
@@ -76,6 +77,30 @@ Azure has no standalone internet-gateway resource. Omit the `internet` key. A pu
 | `azure.resourceGroup` | yes | Base name of the resource group Attack Range creates for the range, named `<resourceGroup>-<id prefix>-<user name>`. It holds the virtual network and every VM whose ServerBinding names no group of its own. |
 
 Azure associates one network security group with a NIC, and a subnet group is combined with the NIC group by intersection. Attack Range merges the segment filters and the interface filters into the NIC group so the effective set allows the union of those rules. It does not attach a second group to the subnet. The perimeter is applied to ingress sources on `internet` segments before those rules are written.
+
+## GCP
+
+`location` is a region, for example `europe-west2`.
+
+| Key | Value | Emission |
+|---|---|---|
+| `network` | `vpc-network` | One VPC network in custom subnet mode, created without the default internet route. |
+| `segment` | `subnetwork` | One subnetwork per segment, with Private Google Access turned on. |
+| `internet` | `internet-gateway` | One route from `0.0.0.0/0` to the default internet gateway, limited by network tag to the segments that have an internet gateway or a NAT. |
+| `nat` | `cloud-nat` | One Cloud Router and Cloud NAT per NAT gateway, for the served subnetworks that reachability selects. |
+| `filter` | `firewall-rule` | VPC firewall rules that target one server each. |
+
+| Field | Required | Meaning |
+|---|---|---|
+| `gcp.project` | no | Project of the range. When omitted, the project comes from `GOOGLE_PROJECT`, `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT`, or `gcloud config get-value project`, in that order. |
+
+GCP has no route table per subnet and no subnet firewall. Attack Range maps both onto network tags: every instance carries the tag `segment-<segment>` and the tag `server-<server>`. The internet route and the routes in `spec.routes` are tagged with the segments they start from. A segment with neither an internet gateway nor a NAT has no way out.
+
+Firewall rules target the server tag. A filtered server gets one allow rule per filter rule and a deny-all egress rule. Ingress is denied by GCP's implied rule. A server without filters accepts all traffic from the address space, plus the perimeter sources when it sits on an `internet` segment with a perimeter. The perimeter is applied to ingress sources on `internet` segments before those rules are written.
+
+A Compute Engine instance has one interface per VPC network, and a range is one network. A server with more than one interface is rejected.
+
+`tags` become labels on every resource that supports them. Keys and values are lowercased, and characters other than letters, digits, `_`, and `-` become `_`.
 
 ## VMware
 
@@ -137,6 +162,28 @@ spec:
     resourceGroup: ar
 ```
 
+GCP, from `templates/gcp/ar_gcp_splunk_windows`:
+
+```yaml
+apiVersion: v0.1
+kind: NetworkBinding
+metadata:
+  name: ar-gcp
+spec:
+  network: ar
+  provider: gcp
+  location: europe-west2
+  realize:
+    network: vpc-network
+    segment: subnetwork
+    internet: internet-gateway
+    nat: cloud-nat
+    filter: firewall-rule
+  # The project comes from GOOGLE_CLOUD_PROJECT or gcloud config unless set here.
+  # gcp:
+  #   project: my-project
+```
+
 VMware:
 
 ```yaml
@@ -163,4 +210,4 @@ spec:
         portGroup: lab-mgmt
 ```
 
-The three bindings are alternative realizations of the same network and can sit in one template folder.
+The four bindings are alternative realizations of the same network and can sit in one template folder.

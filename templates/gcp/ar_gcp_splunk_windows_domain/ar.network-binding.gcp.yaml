@@ -1,0 +1,20 @@
+apiVersion: v0.1
+kind: NetworkBinding
+metadata:
+  name: ar-gcp
+spec:
+  network: ar
+  provider: gcp
+  location: europe-west2
+  tags:
+    splunkit_environment_type: non-prd
+    splunkit_data_classification: private
+  realize:
+    network: vpc-network
+    segment: subnetwork
+    internet: internet-gateway
+    nat: cloud-nat
+    filter: firewall-rule
+  # The project comes from GOOGLE_CLOUD_PROJECT or gcloud config unless set here.
+  # gcp:
+  #   project: my-project

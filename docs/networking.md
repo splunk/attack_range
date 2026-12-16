@@ -32,7 +32,7 @@ The [Network reference](reference/network.md) describes zones, segments, gateway
 
 ## The WireGuard gateway
 
-Attack Range adds a WireGuard gateway to every AWS and Azure range. It is a small Ubuntu 22.04 server (`t3.small` on AWS, `Standard_B2s` on Azure) on the first segment that has an internet gateway. Your template doesn't declare it. Its documents live in [`attack_range_infrastructure/config/wireguard/`](../attack_range_infrastructure/config/wireguard).
+Attack Range adds a WireGuard gateway to every AWS, Azure, and GCP range. It is a small Ubuntu 22.04 server (`t3.small` on AWS, `Standard_B2s` on Azure, `e2-small` on GCP) on the first segment that has an internet gateway. Your template doesn't declare it. Its documents live in [`attack_range_infrastructure/config/wireguard/`](../attack_range_infrastructure/config/wireguard).
 
 ### Why a VPN
 
@@ -107,7 +107,7 @@ routes:
     via: 10.0.5.21        # the FTD's inside interface
 ```
 
-Attack Range turns on IP forwarding for the interface that owns that address: `source_dest_check: false` on AWS, `ip_forwarding_enabled` on Azure. VMware bindings don't support routes. See [Routes](reference/network.md#routes).
+Attack Range turns on IP forwarding for the interface that owns that address: `source_dest_check: false` on AWS, `ip_forwarding_enabled` on Azure, `can_ip_forward` on GCP. VMware bindings don't support routes. See [Routes](reference/network.md#routes).
 
 ## VMware
 

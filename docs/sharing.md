@@ -2,7 +2,7 @@
 
 # Sharing a range
 
-You can let other people into a built AWS or Azure range. Each person gets their own WireGuard configuration, so you can revoke one person's access without affecting anyone else.
+You can let other people into a built AWS, Azure, or GCP range. Each person gets their own WireGuard configuration, so you can revoke one person's access without affecting anyone else.
 
 ## Share
 

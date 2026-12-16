@@ -55,6 +55,7 @@ from attack_range_infrastructure.storage import (
 from attack_range_infrastructure.storage.user_config import replace_user_config
 from attack_range_infrastructure.atomic_catalog import AtomicCatalog
 from attack_range_infrastructure.simulations import SimulationError, atomics_source, parse_request, target_refusal
+from attack_range_infrastructure import splunk_export
 from api import staging
 from api.operator import ApiOperator
 from api.presenters import Captured, CapturingLog
@@ -516,6 +517,51 @@ class _SimulationOutcome:
 
     success: bool
     error: Optional[str]
+
+
+def export_splunk_events(
+    range_id: UUID,
+    search: str,
+    earliest_time: str,
+    latest_time: str,
+    max_results: int,
+    server: Optional[str] = None,
+) -> dict[str, Any]:
+    """Run a search on the Splunk server of a built range and return the `_raw` value of each event."""
+    session = CommandSession()
+    container = session.container
+    try:
+        record = container.range_store().get(range_id)
+    except RangeNotFound as error:
+        raise ApiError(str(error), 404) from error
+    if record.state not in _SIMULATABLE:
+        raise ApiError(f"range {record.id} is {record.state}. Events are exported from a built range", 409)
+    try:
+        cyber_range = container.range_documents().load(record.id, record.provider)
+    except (CyberRangeError, OSError, ValueError) as error:
+        raise ApiError(str(error), 400) from error
+    try:
+        target = splunk_export.splunk_target(cyber_range, record.outputs, server)
+    except splunk_export.SplunkExportError as error:
+        raise ApiError(str(error), error.status) from error
+    wireguard = record.outputs.get("wireguard")
+    if isinstance(wireguard, dict) and wireguard.get("public_ip") and not _vpn_is_up(session, record):
+        raise ApiError("WireGuard is not connected. Enable the tunnel, then export again.", 409)
+    try:
+        exported = splunk_export.export_raw_events(target, search, earliest_time, latest_time, max_results)
+    except splunk_export.SplunkExportError as error:
+        raise ApiError(str(error), error.status) from error
+    return {
+        "server": target.server,
+        "splunk_host": target.host,
+        "search": exported.search,
+        "earliest_time": exported.earliest_time,
+        "latest_time": exported.latest_time,
+        "max_results": max_results,
+        "event_count": len(exported.events),
+        "truncated": len(exported.events) >= max_results,
+        "events": exported.events,
+    }
 
 
 def atomic_index(repository: Optional[str], branch: Optional[str]) -> dict[str, Any]:

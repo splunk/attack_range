@@ -309,6 +309,12 @@ class AzureRenderer(Renderer):
             "tags": self._tags(cyber_range),
         }
         vm.update(self._source_image(doc, name, settings, cyber_range.location))
+        if settings.plan is not None:
+            vm["plan"] = {
+                "name": settings.plan.name,
+                "product": settings.plan.product,
+                "publisher": settings.plan.publisher,
+            }
         if settings.zone:
             vm["zone"] = settings.zone
         user_data = cyber_range.user_data(server)

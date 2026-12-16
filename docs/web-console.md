@@ -29,7 +29,7 @@ The build form asks for:
 | Provider | Needed only when the template has bindings for more than one provider |
 | Range name | Optional. Defaults to the template's network name. |
 | Who can reach the lab | The [perimeter](networking.md#the-perimeter): addresses that may connect to the internet-facing segment |
-| Terraform state (advanced) | Remote (S3 or Azure Blob Storage) or local, in the range folder |
+| Terraform state (advanced) | Remote (S3, Azure Blob Storage, or Cloud Storage) or local, in the range folder |
 | Field replacements (advanced) | `NAME.PATH=VALUE` lines, the same as [`--set`](cli.md#replacing-fields-with---set) |
 
 A summary shows the region and servers the template will create. When the build starts, the console opens the range page.
@@ -38,7 +38,7 @@ A summary shows the region and servers the template will create. When the build 
 
 The range page refreshes every few seconds while something is running.
 
-**Connect the VPN to continue the build.** On AWS and Azure the build stops in `wait_for_vpn`. The page shows the WireGuard client configuration with a copy button. Import it into the WireGuard app, turn the tunnel on, and press **Continue**.
+**Connect the VPN to continue the build.** On AWS, Azure, and GCP the build stops in `wait_for_vpn`. The page shows the WireGuard client configuration with a copy button. Import it into the WireGuard app, turn the tunnel on, and press **Continue**.
 
 The page has five tabs:
 
@@ -46,6 +46,7 @@ The page has five tabs:
 |---|---|
 | Overview | Range details, servers and their addresses, your WireGuard configuration, and the Services, Perimeter, and Shared access cards described below |
 | Adversary Simulation | Run Atomic Red Team on a server. See [Adversary simulation](#adversary-simulation) below. |
+| Export | Search the range's Splunk server and download the raw events. See [Exporting events](#exporting-events) below. |
 | Provisioning | The result of each server's last Ansible run, role by role. Select servers and run their roles again. |
 | Activity | The state history and every command's log. A running log is followed as it grows. |
 | Configuration | The range's config files |
@@ -78,6 +79,12 @@ An exit code of 0 does not prove that a test worked. A PowerShell test keeps goi
 | Not run | Invoke-AtomicTest ran no test, for example because no test fits the server's platform |
 
 The simulation succeeds only when every test succeeds. Errors printed during cleanup are listed but do not change the outcome. Some atomics print an error on purpose, so read the errors before you rely on the outcome. **Ansible log** opens the run's full log on the Activity tab. The range keeps its state during a simulation, and a server runs one simulation at a time.
+
+### Exporting events
+
+The **Export** tab runs a Splunk search on a range that is `built` or `build_failed` and returns the raw text (`_raw`) of each event. Enter the SPL, the earliest and latest time (Splunk time modifiers such as `-1h`, `-24h`, or `-7d@d`), and the most events to export, up to 50,000. A leading `search` is added unless the query starts with `search` or `|`.
+
+The search runs on the management API (port 8089) of the server with the `splunk` Ansible role, with the user name and password of that server's Splunk service. On AWS, Azure, and GCP the WireGuard tunnel must be connected. The first events are previewed, and **Download raw logs** saves all of them as a `.log` file, one event per line. The same export is available as `POST /ranges/{range_id}/splunk/export`.
 
 ## Exploring atomics
 

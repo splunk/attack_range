@@ -1,0 +1,20 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: kali-gcp
+spec:
+  server: kali
+  provider: gcp
+  location: europe-west2
+  realize:
+    server: compute-instance
+    interface: network-interface
+  gcp:
+    machineType: e2-standard-2
+    # GCP has no public Kali image. The instance boots Debian 12 and
+    # config/user_data/kali.gcp.sh converts it to Kali Rolling on first boot (about 20 minutes).
+    imageProject: debian-cloud
+    imageFamily: debian-12
+    bootDisk:
+      sizeGiB: 40
+      type: pd-balanced

@@ -17,6 +17,7 @@ from attack_range.domain.entities.server import Server
 from attack_range.domain.entities.server_binding import (
     AwsServerBindingSpec,
     AzureServerBindingSpec,
+    GcpServerBindingSpec,
     ServerBinding,
     VmwareServerBindingSpec,
 )
@@ -455,6 +456,9 @@ def _machine(binding: ServerBinding) -> str:
         else:
             described = spec.azure.image_id or ""
         return f"{spec.azure.size}  {described}".strip()
+    if isinstance(spec, GcpServerBindingSpec):
+        image = spec.gcp.image or f"{spec.gcp.image_project}/{spec.gcp.image_family}"
+        return f"{spec.gcp.machine_type}  {image}".strip()
     if isinstance(spec, VmwareServerBindingSpec):
         parts = [spec.vmware.template]
         if spec.vmware.cpu is not None:

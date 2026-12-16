@@ -40,7 +40,7 @@ Build, update, share, provision, destroy, and image commands take minutes. Their
 
 A change that doesn't alter any document returns `200` right away.
 
-**The VPN step.** On AWS and Azure, a build moves from `building` to `wait_for_vpn`, and `GET /ranges/{range_id}` then includes `wireguard_config`. Turn that tunnel on, then call `POST /ranges/{range_id}/continue`. The API checks that the tunnel reaches the gateway and returns `409` when it doesn't. The range goes back to `building` and ends as `built` or `build_failed`.
+**The VPN step.** On AWS, Azure, and GCP, a build moves from `building` to `wait_for_vpn`, and `GET /ranges/{range_id}` then includes `wireguard_config`. Turn that tunnel on, then call `POST /ranges/{range_id}/continue`. The API checks that the tunnel reaches the gateway and returns `409` when it doesn't. The range goes back to `building` and ends as `built` or `build_failed`.
 
 Destroy and image delete don't ask for confirmation. The request is the confirmation.
 

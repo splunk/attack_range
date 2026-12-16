@@ -19,6 +19,8 @@ import type {
   SimulationBody,
   SimulationListResponse,
   SimulationView,
+  SplunkExportBody,
+  SplunkExportResult,
   UpdateAccepted,
   TemplateDetail,
   TemplateListResponse,
@@ -295,6 +297,11 @@ export function listAtomics(repository?: string, branch?: string): Promise<Atomi
 /** A technique's ATT&CK description and atomic tests, from the chosen atomic-red-team repository. */
 export function getAtomicTechnique(technique: string, repository?: string, branch?: string): Promise<AtomicTechniqueView> {
   return ok<AtomicTechniqueView>(`/atomics/${encodeURIComponent(technique)}${query({ repository, branch })}`);
+}
+
+/** Run a search on the range's Splunk server and get the raw text of each event. */
+export function exportSplunkEvents(rangeId: string, body: SplunkExportBody): Promise<SplunkExportResult> {
+  return ok<SplunkExportResult>(`/ranges/${rangeId}/splunk/export`, { method: "POST", body: JSON.stringify(body) });
 }
 
 export function listSimulations(rangeId: string): Promise<SimulationListResponse> {

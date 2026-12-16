@@ -9,7 +9,9 @@ from attack_range.domain.entities import ManagedService
 from attack_range_infrastructure.storage.home import AttackRangeHome
 
 from .amplify import AmplifyDeployer
+from .azure_static_website import AzureStaticWebsiteDeployer
 from .content import service_files, zip_files
+from .gcp_bucket_website import GcpBucketWebsiteDeployer
 
 
 class ArchiveDeployer(Protocol):
@@ -27,7 +29,11 @@ class ContentServiceDeployer(ServiceDeployer):
         deployers: Optional[dict[tuple[str, str], ArchiveDeployer]] = None,
     ) -> None:
         self._home = home
-        self._deployers = deployers if deployers is not None else {("aws", "amplify-app"): AmplifyDeployer(log)}
+        self._deployers = deployers if deployers is not None else {
+            ("aws", "amplify-app"): AmplifyDeployer(log),
+            ("azure", "storage-static-website"): AzureStaticWebsiteDeployer(log),
+            ("gcp", "storage-bucket-website"): GcpBucketWebsiteDeployer(log),
+        }
 
     def deploy(
         self,
@@ -48,4 +54,4 @@ class ContentServiceDeployer(ServiceDeployer):
         deployer.deploy(cyber_range, service, attributes, zip_files(files))
 
 
-__all__ = ["AmplifyDeployer", "ContentServiceDeployer"]
+__all__ = ["AmplifyDeployer", "AzureStaticWebsiteDeployer", "ContentServiceDeployer", "GcpBucketWebsiteDeployer"]

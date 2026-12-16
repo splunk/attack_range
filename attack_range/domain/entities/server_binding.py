@@ -1,4 +1,4 @@
-"""ServerBinding document: realizes one Server on AWS, Azure, or VMware."""
+"""ServerBinding document: realizes one Server on AWS, Azure, GCP, or VMware."""
 
 from ipaddress import IPv4Address
 from typing import Annotated, Literal, Optional, Union
@@ -84,6 +84,17 @@ class AzureImage(SpecModel):
     version: str = Field(min_length=1)
 
 
+class AzurePlan(SpecModel):
+    """Purchase plan of a third-party marketplace image, such as Kali Linux.
+
+    Accept the image terms once per subscription: `az vm image terms accept --urn <urn>`.
+    """
+
+    name: str = Field(min_length=1)
+    product: str = Field(min_length=1)
+    publisher: str = Field(min_length=1)
+
+
 class AzureOsDisk(SpecModel):
     """Managed OS disk."""
 
@@ -105,6 +116,7 @@ class AzureServerSettings(SpecModel):
     image_publisher: Optional[str] = Field(None, min_length=1)
     image_offer: Optional[str] = Field(None, min_length=1)
     image_sku: Optional[str] = Field(None, min_length=1)
+    plan: Optional[AzurePlan] = None
     os_disk: AzureOsDisk
     zone: Optional[str] = None
     admin_password_secret: Optional[str] = None
@@ -129,6 +141,58 @@ class AzureServerBindingSpec(SpecModel):
     location: str = Field(min_length=1)
     realize: AzureServerRealize
     azure: AzureServerSettings
+
+
+class GcpServerRealize(SpecModel):
+    """GCP resource kinds for the server functions."""
+
+    server: Literal["compute-instance"]
+    interface: Literal["network-interface"]
+    public: Optional[Literal["external-ip"]] = None
+
+
+class GcpBootDisk(SpecModel):
+    """Persistent boot disk."""
+
+    size_gib: int = Field(gt=0, alias="sizeGiB")
+    type: str = Field("pd-balanced", min_length=1)
+
+
+class GcpServerSettings(SpecModel):
+    """Compute Engine instance settings.
+
+    Set `image` (a self link, `projects/<p>/global/images/<name>`, or `<project>/<family>`),
+    or `imageProject` together with `imageFamily` for the newest image of that family.
+    """
+
+    machine_type: str = Field(min_length=1)
+    image: Optional[str] = Field(None, min_length=1)
+    image_project: Optional[str] = Field(None, min_length=1)
+    image_family: Optional[str] = Field(None, min_length=1)
+    boot_disk: GcpBootDisk
+    zone: Optional[str] = Field(None, min_length=1)
+    """Zone of the instance. Defaults to the first zone of the region that is up."""
+    service_account: Optional[str] = Field(None, min_length=1)
+    """Email of a service account for the instance. Without it, the instance has none."""
+
+    @model_validator(mode="after")
+    def _one_image(self) -> "GcpServerSettings":
+        family = (self.image_project, self.image_family)
+        if any(part is not None for part in family) and not all(part is not None for part in family):
+            raise ValueError("imageProject and imageFamily are set together")
+        if (self.image is not None) == (self.image_family is not None):
+            raise ValueError("gcp sets either image or imageProject and imageFamily")
+        return self
+
+
+class GcpServerBindingSpec(SpecModel):
+    """ServerBinding body for GCP."""
+
+    server: Name
+    provider: Literal["gcp"]
+    location: str = Field(min_length=1)
+    realize: GcpServerRealize
+    gcp: GcpServerSettings
 
 
 class VmwareServerRealize(SpecModel):
@@ -176,7 +240,7 @@ class VmwareServerBindingSpec(SpecModel):
 
 
 ServerBindingSpec = Annotated[
-    Union[AwsServerBindingSpec, AzureServerBindingSpec, VmwareServerBindingSpec],
+    Union[AwsServerBindingSpec, AzureServerBindingSpec, GcpServerBindingSpec, VmwareServerBindingSpec],
     Field(discriminator="provider"),
 ]
 

@@ -1,0 +1,25 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: kali-azure
+spec:
+  server: kali
+  provider: azure
+  location: westeurope
+  realize:
+    server: virtual-machine
+    interface: network-interface
+  azure:
+    size: Standard_D2s_v3
+    # Official Kali image from the Azure Marketplace. Accept its terms in the subscription once:
+    #   az vm image terms accept --publisher kali-linux --offer kali --plan kali-2026-2
+    image_publisher: kali-linux
+    image_offer: kali
+    image_sku: kali-2026-2
+    plan:
+      name: kali-2026-2
+      product: kali
+      publisher: kali-linux
+    osDisk:
+      sizeGiB: 64
+      storageAccountType: StandardSSD_LRS

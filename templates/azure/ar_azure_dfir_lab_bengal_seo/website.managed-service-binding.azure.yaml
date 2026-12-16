@@ -1,0 +1,12 @@
+apiVersion: v0.1
+kind: ManagedServiceBinding
+metadata:
+  name: website-azure
+spec:
+  service: website
+  provider: azure
+  location: westeurope
+  # A Storage account serves the files from its $web container over HTTPS.
+  realize: storage-static-website
+  storage:
+    indexDocument: index.html

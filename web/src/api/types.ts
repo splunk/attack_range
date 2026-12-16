@@ -1,4 +1,4 @@
-export type ProviderName = "aws" | "azure" | "vmware";
+export type ProviderName = "aws" | "azure" | "gcp" | "vmware";
 
 export type BuildBody = {
   location?: string;
@@ -463,4 +463,28 @@ export type AtomicIndexView = {
   /** MITRE ATT&CK tactics in kill-chain order. */
   tactics: string[];
   techniques: AtomicIndexTechniqueView[];
+};
+
+/** A Splunk search whose events are exported raw. */
+export type SplunkExportBody = {
+  search: string;
+  earliest_time?: string;
+  latest_time?: string;
+  max_results?: number;
+  /** Splunk server to search. Defaults to the range's first Splunk server. */
+  server?: string;
+};
+
+export type SplunkExportResult = {
+  server: string;
+  splunk_host: string;
+  search: string;
+  earliest_time: string;
+  latest_time: string;
+  max_results: number;
+  event_count: number;
+  /** True when the export stopped at max_results. */
+  truncated: boolean;
+  /** The _raw value of each event. */
+  events: string[];
 };

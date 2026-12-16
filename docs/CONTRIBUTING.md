@@ -15,7 +15,7 @@ Thank you for helping improve Attack Range. Bug reports, templates, Ansible role
 Include:
 
 - your operating system, and whether you run Attack Range with Docker or with `uv`
-- the provider (AWS, Azure, or VMware) and the template you built
+- the provider (AWS, Azure, GCP, or VMware) and the template you built
 - the command or web console action, and what you expected
 - the end of the command log from `~/.attack_range/ranges/<id>/logs/`. Remove addresses, account ids, and passwords before you post it.
 

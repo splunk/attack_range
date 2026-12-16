@@ -184,4 +184,4 @@ Installs Splunk Enterprise Security on a Splunk server and runs `essinstall`. Ru
 
 ## The WireGuard gateway role
 
-`attack_range.wireguard`, in [`attack_range_infrastructure/config/wireguard/roles/`](../attack_range_infrastructure/config/wireguard/roles), configures the gateway that Attack Range adds to every AWS and Azure range. You don't use it in templates.
+`attack_range.wireguard`, in [`attack_range_infrastructure/config/wireguard/roles/`](../attack_range_infrastructure/config/wireguard/roles), configures the gateway that Attack Range adds to every AWS, Azure, and GCP range. You don't use it in templates.

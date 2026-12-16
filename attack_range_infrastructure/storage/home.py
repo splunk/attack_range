@@ -17,7 +17,7 @@ class AttackRangeHome:
     ranges/<id>/range.yaml       state record
     ranges/<id>/documents/       copy of the template
     ranges/<id>/keys/            SSH key pair used by AWS servers and the WireGuard gateway
-    ranges/<id>/wireguard/       WireGuard client config of an AWS or Azure range
+    ranges/<id>/wireguard/       WireGuard client config of an AWS, Azure, or GCP range
     ranges/<id>/wireguard/peers/ people the range is shared with: peers.yaml and one config each
     ranges/<id>/terraform/       generated code and local state
     ranges/<id>/logs/            one live log per build, continue, update, or destroy

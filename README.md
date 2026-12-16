@@ -1,7 +1,7 @@
 # Splunk Attack Range v6
 ![Attack Range Logo](docs/attack_range.png)
 
-The Splunk Attack Range builds instrumented lab environments for detection development and testing. A range is described in a few provider-neutral YAML documents and realized on AWS, Azure, or VMware vSphere with Terraform.
+The Splunk Attack Range builds instrumented lab environments for detection development and testing. A range is described in a few provider-neutral YAML documents and realized on AWS, Azure, Google Cloud (GCP), or VMware vSphere with Terraform.
 
 📖 **Documentation:** [docs/README.md](docs/README.md)
 
@@ -11,13 +11,13 @@ The Splunk Attack Range builds instrumented lab environments for detection devel
 
 ## Quick start with Docker (recommended)
 
-Docker runs the API and the web console together. The images contain Terraform, Ansible (with WinRM), the Azure CLI, and SSH, so you do not install them yourself.
+Docker runs the API and the web console together. The images contain Terraform, Ansible (with WinRM), the Azure CLI, and SSH, so you do not install them yourself. They do not contain the gcloud CLI or mount gcloud credentials, so build GCP ranges with the CLI on the host (see [Getting started without Docker](#getting-started-without-docker)).
 
 **Prerequisites**
 
 - [Docker](https://docs.docker.com/get-docker/) with Docker Compose v2
 - Cloud credentials on the host: `aws configure` (or `aws sso login`) for AWS, `az login` for Azure. The containers mount `~/.aws` and `~/.azure`.
-- The [WireGuard](https://www.wireguard.com/install/) app on the host, for AWS and Azure ranges
+- The [WireGuard](https://www.wireguard.com/install/) app on the host, for AWS, Azure, and GCP ranges
 
 **1. Build the images**
 
@@ -80,7 +80,7 @@ Because the home folder is shared, the host CLI (`uv run attack-range`) and Dock
 
 Copy [`docker/.env.example`](docker/.env.example) to `docker/.env` to change the ports (`ATTACK_RANGE_WEB_PORT`, `ATTACK_RANGE_API_PORT`), the home folder (`ATTACK_RANGE_HOME`), or to set `AWS_PROFILE`, `AWS_REGION`, `ARM_SUBSCRIPTION_ID`, and the Terraform state settings.
 
-**WireGuard:** an AWS or Azure build stops in `wait_for_vpn` and shows a WireGuard client configuration in the web console. Import it into the WireGuard app on the host, turn the tunnel on, and press continue. The containers reach the lab through the host's tunnel.
+**WireGuard:** an AWS, Azure, or GCP build stops in `wait_for_vpn` and shows a WireGuard client configuration in the web console. Import it into the WireGuard app on the host, turn the tunnel on, and press continue. The containers reach the lab through the host's tunnel.
 
 ---
 
@@ -90,7 +90,7 @@ Copy [`docker/.env.example`](docker/.env.example) to `docker/.env` to change the
 
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or newer, installed separately (`uv sync` does not install it). `build` runs `terraform` from your `PATH`. `update` and `destroy` do the same, or use the path given with `--terraform`. Version 1.10 is the first that can lock S3 state without DynamoDB. On macOS: `brew tap hashicorp/tap && brew install hashicorp/tap/terraform`
-- Credentials for your provider in the usual places: `~/.aws` or `AWS_*` for AWS, `az login` or `ARM_*` for Azure (the subscription is the one from `az account show`, unless `ARM_SUBSCRIPTION_ID` is set), `VSPHERE_SERVER`, `VSPHERE_USER`, and `VSPHERE_PASSWORD` for VMware
+- Credentials for your provider in the usual places: `~/.aws` or `AWS_*` for AWS, `az login` or `ARM_*` for Azure (the subscription is the one from `az account show`, unless `ARM_SUBSCRIPTION_ID` is set), Application Default Credentials (`gcloud auth application-default login`) for GCP (the project is `gcp.project` of the NetworkBinding, or `GOOGLE_CLOUD_PROJECT` and the related variables, or `gcloud config get-value project`), `VSPHERE_SERVER`, `VSPHERE_USER`, and `VSPHERE_PASSWORD` for VMware
 
 **Install**
 
@@ -131,9 +131,9 @@ uv run attack-range upload delete IMAGE           # delete an uploaded image and
 | Option | Command | Meaning |
 |--------|---------|---------|
 | `--name NAME` | `build` | Name stored for this range. Optional. Without it, the template network name is used. |
-| `--provider aws\|azure\|vmware` | `build` | Which bindings to use. Needed only when the template binds the network to more than one provider, like [`tmp`](tmp). |
+| `--provider aws\|azure\|gcp\|vmware` | `build` | Which bindings to use. Needed only when the template binds the network to more than one provider, like [`tmp`](tmp). |
 | `--set NAME.PATH=VALUE` | `build`, `update add`, `update change` | Replace a field. Repeat the option for several fields. `NAME` is the document name, or `*` for every document of this provider that has the field. `VALUE` is YAML. |
-| `--local-state` | `build` | Keep the Terraform state in the range folder instead of S3 or Azure Blob Storage. `destroy` uses the same choice. |
+| `--local-state` | `build` | Keep the Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage. `destroy` uses the same choice. |
 | `--terraform BIN` | `update`, `destroy` | Terraform binary to run. Default: `terraform`. `build` always runs `terraform` from `PATH`. |
 | `-y`, `--yes` | `destroy` | Skip the confirmation. Required when not running in a terminal. |
 | `--force` | `destroy` | Destroy a range that is still `building` or `destroying`, and stop its terraform, ansible, and ssh processes first. |
@@ -158,7 +158,7 @@ Cloud resources are named `<resource>-<first group of the range id>-<user name>`
         ├── range.yaml          # name, user name, provider, location, template path, state, outputs, history
         ├── documents/          # copy of the template's .yaml files and the user-data files they use
         ├── keys/               # SSH key pair; the private key stays here
-        ├── wireguard/          # WireGuard client.conf for an AWS or Azure range
+        ├── wireguard/          # WireGuard client.conf for an AWS, Azure, or GCP range
         │   └── peers/          # peers.yaml and one <name>.conf per person the range is shared with
         ├── terraform/          # generated Terraform code
         └── logs/               # one live log per build, continue, update, or destroy
@@ -204,11 +204,11 @@ Every request except `POST /user/login`, the OpenAPI document, and the Elements 
 
 An AWS build generates a 2048-bit RSA key pair in `keys/` and imports the public key as an EC2 key pair named `key-<range id prefix>-<user name>`. Every server in the range uses that pair, including Windows. `destroy` deletes the EC2 key pair with the rest of the range. The private key stays in `keys/`.
 
-An AWS or Azure build also creates a WireGuard gateway on the internet subnet. The guest is the Server and ServerBinding documents in `attack_range_infrastructure/config/wireguard/`. After Terraform finishes, Ansible provisions that gateway and prints the client configuration. Copy it into the WireGuard app and enable the tunnel, then press Enter. The build then provisions the other servers over the VPN. The client configuration is also written to `wireguard/client.conf`. `update add` and `update change` keep the existing WireGuard configuration. They check that the tunnel reaches the gateway and ask you to enable the existing tunnel when it does not. Ansible then runs only for servers whose document or binding was added or changed. `update change` takes a modified file or folder, and every document in it must already be in the range. It also takes `--set`, with or without a path. Without a path, `--set` edits the documents stored for the range, so `update change <RANGE_ID> --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'` limits who can reach the lab without editing a file. The web console's range page does the same from its **Who can reach the lab** section. `update remove` takes a comma-separated list of those config files and deletes them before applying. A server binding is removed only together with its server, and a server is removed only together with its binding. `get` prints the public endpoint and the path of the file.
+An AWS, Azure, or GCP build also creates a WireGuard gateway on the internet subnet. The guest is the Server and ServerBinding documents in `attack_range_infrastructure/config/wireguard/`. After Terraform finishes, Ansible provisions that gateway and prints the client configuration. Copy it into the WireGuard app and enable the tunnel, then press Enter. The build then provisions the other servers over the VPN. The client configuration is also written to `wireguard/client.conf`. `update add` and `update change` keep the existing WireGuard configuration. They check that the tunnel reaches the gateway and ask you to enable the existing tunnel when it does not. Ansible then runs only for servers whose document or binding was added or changed. `update change` takes a modified file or folder, and every document in it must already be in the range. It also takes `--set`, with or without a path. Without a path, `--set` edits the documents stored for the range, so `update change <RANGE_ID> --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'` limits who can reach the lab without editing a file. The web console's range page does the same from its **Who can reach the lab** section. `update remove` takes a comma-separated list of those config files and deletes them before applying. A server binding is removed only together with its server, and a server is removed only together with its binding. `get` prints the public endpoint and the path of the file.
 
 ### Sharing a range
 
-`share <RANGE_ID> NAME --source IP` lets someone else into a built AWS or Azure range. `IP` is the public address or prefix they connect from. `--anywhere`, or `--source 0.0.0.0`, means `0.0.0.0/0`. When the perimeter does not admit that address yet, it is added, the same way as a perimeter change with `update change --set`, and Terraform applies it. When it already does, for example because the perimeter is `0.0.0.0/0` or holds a prefix that contains the address, only the gateway changes. Ansible then adds a WireGuard peer for `NAME` on the gateway, with its own key pair and tunnel address, and writes the client configuration to `wireguard/peers/NAME.conf`. Send that file over a private channel, because it holds their private key. The gateway restarts WireGuard, so tunnels that are already connected drop for a moment. `get` lists every share, and the web console's range page has a **Shared access** card with the same actions.
+`share <RANGE_ID> NAME --source IP` lets someone else into a built AWS, Azure, or GCP range. `IP` is the public address or prefix they connect from. `--anywhere`, or `--source 0.0.0.0`, means `0.0.0.0/0`. When the perimeter does not admit that address yet, it is added, the same way as a perimeter change with `update change --set`, and Terraform applies it. When it already does, for example because the perimeter is `0.0.0.0/0` or holds a prefix that contains the address, only the gateway changes. Ansible then adds a WireGuard peer for `NAME` on the gateway, with its own key pair and tunnel address, and writes the client configuration to `wireguard/peers/NAME.conf`. Send that file over a private channel, because it holds their private key. The gateway restarts WireGuard, so tunnels that are already connected drop for a moment. `get` lists every share, and the web console's range page has a **Shared access** card with the same actions.
 
 `unshare <RANGE_ID> NAME` removes the peer and deletes its keys on the gateway, so the configuration that was handed out stops working, even if the same name is shared again later. When the share added its source to the perimeter and no other share uses it, the source is removed again. `--keep-source` leaves the perimeter as it is. A share or unshare whose gateway step fails leaves the range `build_failed`. The next share or unshare that succeeds brings it back to `built`.
 
@@ -311,9 +311,10 @@ spec:
 |----------|--------------------------|
 | AWS | `default_tags` of the `aws` provider, so every taggable resource gets them |
 | Azure | Merged into the `tags` of every taggable resource (resource group, virtual network, public IPs, NAT gateways, NSGs, NICs, VMs) |
+| GCP | `default_labels` of the `google` provider. Keys and values are lowercased, other characters become `_`, and every resource also gets the `attack-range` label |
 | VMware | Not supported in v0.1; a VMware binding with tags is rejected |
 
-Keys are 1 to 128 characters and values at most 256. Keys must not start with `aws:` or `azure`, must not contain `< > % & \ ? /`, and must not be `Name` or `attack-range`, which Attack Range sets itself.
+Keys are 1 to 128 characters and values at most 256. Keys must not start with `aws:`, `azure`, or `goog`, must not contain `< > % & \ ? /`, and must not be `Name` or `attack-range`, which Attack Range sets itself.
 
 The documents are validated before anything runs: every reference must exist, addresses must lie inside their segment, every server needs a binding for the chosen provider, and all bindings must use the same location.
 
@@ -325,14 +326,15 @@ The documents are validated before anything runs: every reference must exist, ad
 |----------|--------------------|
 | AWS | S3 bucket `attack-range-tfstate-<account id>-<region>`: versioned, encrypted, public access blocked, locked with S3 lock files |
 | Azure | Storage account `artfstate<hash>` in resource group `attack-range-tfstate`, container `tfstate`, locked with blob leases |
+| GCP | Cloud Storage bucket `attack-range-tfstate-<hash of project and region>`: versioned, public access prevention enforced, locked by GCS; key `<prefix>/<range id>/default.tfstate` |
 | VMware | `terraform.tfstate` in `ranges/<range id>/terraform/` |
 
-The bucket or storage account is shared by all ranges in an account (or subscription) and region. It is created on first use and is never deleted, including by `destroy`. Each range gets its own key, `<prefix>/<range id>/terraform.tfstate`, so ranges built from the same template never share state. Existing local state is copied into the remote store on the next run.
+The bucket or storage account is shared by all ranges in an account (subscription, project) and region. It is created on first use and is never deleted, including by `destroy`. Each range gets its own key, `<prefix>/<range id>/terraform.tfstate`, so ranges built from the same template never share state. Existing local state is copied into the remote store on the next run.
 
 | Variable | Overrides |
 |----------|-----------|
 | `ATTACK_RANGE_STATE_PREFIX` | Key prefix (default `attack-range`) |
-| `ATTACK_RANGE_STATE_BUCKET` | S3 bucket name |
+| `ATTACK_RANGE_STATE_BUCKET` | S3 bucket name (AWS) or Cloud Storage bucket name (GCP) |
 | `ATTACK_RANGE_STATE_RESOURCE_GROUP` | Azure resource group |
 | `ATTACK_RANGE_STATE_STORAGE_ACCOUNT` | Azure storage account |
 

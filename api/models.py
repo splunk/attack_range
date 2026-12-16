@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-ProviderName = Literal["aws", "azure", "vmware"]
+ProviderName = Literal["aws", "azure", "gcp", "vmware"]
 
 
 class ErrorResponse(BaseModel):
@@ -31,7 +31,7 @@ class BuildBody(BaseModel):
     )
     local_state: bool = Field(
         False,
-        description="Keep Terraform state in the range folder instead of S3 or Azure Blob Storage",
+        description="Keep Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage",
     )
     name: str | None = Field(
         None,
@@ -412,6 +412,28 @@ class SimulationBody(BaseModel):
     input_args: dict[str, str | int | float | bool] = Field(
         default_factory=dict, description="Input arguments passed to Invoke-AtomicTest -InputArgs"
     )
+
+class SplunkExportBody(BaseModel):
+    """A Splunk search whose events are exported raw."""
+
+    search: str = Field(min_length=1, description="SPL search. A leading `search` is added unless it starts with `search` or `|`")
+    earliest_time: str = Field("-24h", description="Splunk earliest_time, for example -1h, -24h, or -7d@d")
+    latest_time: str = Field("now", description="Splunk latest_time, for example now")
+    max_results: int = Field(1000, ge=1, le=50000, description="Most events to export")
+    server: str | None = Field(None, description="Splunk server to search. Defaults to the range's first Splunk server")
+
+
+class SplunkExportResponse(BaseModel):
+    server: str = Field(description="Splunk server that ran the search")
+    splunk_host: str = Field(description="Address of its management API")
+    search: str = Field(description="The search that ran")
+    earliest_time: str
+    latest_time: str
+    max_results: int
+    event_count: int
+    truncated: bool = Field(description="True when the export stopped at max_results")
+    events: list[str] = Field(description="The _raw value of each event, in the order Splunk returned them")
+
 
 class SimulationPath(BaseModel):
     range_id: UUID

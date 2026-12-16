@@ -2,7 +2,7 @@
 
 The generated code only declares the backend type; the settings below are passed to
 `terraform init` as `-backend-config` arguments, so rendering never needs cloud access.
-The AWS and Azure backends share one state store per account (or subscription) and region,
+The AWS, Azure, and GCP backends share one state store per account (subscription, project) and region,
 create it on first use, and never delete it. Each cyber range gets its own state key.
 """
 
@@ -226,3 +226,82 @@ class AzureBlobBackend(TerraformBackend):
             "container_name": self.container,
             "key": self.state_key(cyber_range),
         }
+
+
+def gcp_credentials_hint(problem: str) -> str:
+    """How to fix missing or expired Application Default Credentials, which Terraform also uses."""
+    return (
+        f"{problem}. Sign in again with `gcloud auth application-default login`, "
+        "or set GOOGLE_APPLICATION_CREDENTIALS to a service account key file."
+    )
+
+
+class GcsBackend(TerraformBackend):
+    """State in a versioned, private Cloud Storage bucket in the region of the cyber range.
+
+    The bucket defaults to `attack-range-tfstate-<hash of project and region>`, since bucket
+    names are global; set `bucket` or ATTACK_RANGE_STATE_BUCKET to use another name. The
+    project is the NetworkBinding's `gcp.project`, GOOGLE_PROJECT, GOOGLE_CLOUD_PROJECT,
+    GCLOUD_PROJECT, CLOUDSDK_CORE_PROJECT, or the gcloud default. Credentials are Application Default Credentials. GCS provides locking.
+    """
+
+    type = "gcs"
+
+    def __init__(self, bucket: Optional[str] = None, key_prefix: Optional[str] = None) -> None:
+        super().__init__(key_prefix)
+        self._bucket = _setting(bucket, "ATTACK_RANGE_STATE_BUCKET")
+
+    @staticmethod
+    def project(cyber_range: CyberRange) -> str:
+        from .renderers.gcp import gcp_project
+
+        configured = getattr(getattr(cyber_range.network_binding.spec, "gcp", None), "project", None)
+        project = gcp_project(configured)
+        if not project:
+            raise ValueError(
+                "GCP state backend needs gcp.project on the NetworkBinding, GOOGLE_PROJECT, "
+                "GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, CLOUDSDK_CORE_PROJECT, or a project from gcloud config"
+            )
+        return project
+
+    def bucket(self, cyber_range: CyberRange) -> str:
+        if self._bucket:
+            return self._bucket
+        digest = hashlib.sha256(f"{self.project(cyber_range)}/{cyber_range.location}".encode()).hexdigest()
+        return f"attack-range-tfstate-{digest[:16]}"
+
+    def prefix(self, cyber_range: CyberRange) -> str:
+        """GCS keeps the state at `<prefix>/default.tfstate`."""
+        if cyber_range.id is None:
+            raise ValueError(f"cyber range '{cyber_range.name}' needs an id to keep remote state")
+        return f"{self.key_prefix}/{cyber_range.id}"
+
+    def ensure(self, cyber_range: CyberRange) -> None:
+        from google.auth.exceptions import DefaultCredentialsError, RefreshError
+
+        try:
+            self._ensure(cyber_range)
+        except RefreshError as error:
+            raise ValueError(gcp_credentials_hint(f"Google refused the stored credentials ({error})")) from error
+        except DefaultCredentialsError as error:
+            raise ValueError(gcp_credentials_hint("no Google Application Default Credentials were found")) from error
+
+    def _ensure(self, cyber_range: CyberRange) -> None:
+        from google.api_core.exceptions import Conflict
+        from google.cloud import storage
+
+        name = self.bucket(cyber_range)
+        client = storage.Client(project=self.project(cyber_range))
+        if client.lookup_bucket(name) is not None:
+            return
+        bucket = client.bucket(name)
+        bucket.versioning_enabled = True
+        bucket.iam_configuration.uniform_bucket_level_access_enabled = True
+        bucket.iam_configuration.public_access_prevention = "enforced"
+        try:
+            client.create_bucket(bucket, location=cyber_range.location)
+        except Conflict:
+            return
+
+    def config(self, cyber_range: CyberRange) -> dict[str, str]:
+        return {"bucket": self.bucket(cyber_range), "prefix": self.prefix(cyber_range)}

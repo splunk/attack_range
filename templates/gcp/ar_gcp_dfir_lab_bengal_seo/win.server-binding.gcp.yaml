@@ -1,0 +1,19 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: win-gcp
+spec:
+  server: win
+  provider: gcp
+  location: europe-west2
+  realize:
+    server: compute-instance
+    interface: network-interface
+    public: external-ip
+  gcp:
+    machineType: e2-standard-2
+    imageProject: windows-cloud
+    imageFamily: windows-2022
+    bootDisk:
+      sizeGiB: 60
+      type: pd-balanced

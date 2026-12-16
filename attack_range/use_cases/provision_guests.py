@@ -82,7 +82,7 @@ def _private_address(outputs: dict[str, Any]) -> str:
 
 
 def _gateway_address(cyber_range: CyberRange, outputs: dict[str, Any]) -> Optional[str]:
-    if cyber_range.provider not in ("aws", "azure"):
+    if cyber_range.provider not in ("aws", "azure", "gcp"):
         return None
     wireguard = outputs.get("wireguard")
     if not isinstance(wireguard, dict):

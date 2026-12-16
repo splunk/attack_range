@@ -1,0 +1,20 @@
+# Machine settings for the WireGuard gateway on GCP. location is replaced by the range.
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: wireguard-gcp
+spec:
+  server: wireguard
+  provider: gcp
+  location: range
+  realize:
+    server: compute-instance
+    interface: network-interface
+    public: external-ip
+  gcp:
+    machineType: e2-small
+    imageProject: ubuntu-os-cloud
+    imageFamily: ubuntu-2204-lts
+    bootDisk:
+      sizeGiB: 30
+      type: pd-balanced

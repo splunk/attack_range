@@ -105,7 +105,7 @@ After the play, the values are stored with the range, and a managed service read
 
 ## Bootstrap scripts
 
-A bootstrap script runs when the machine first boots, before Ansible connects. AWS delivers it as user data and Azure as custom data. Use it for what Ansible needs, such as enabling WinRM on Windows, or for appliances that read a first-boot configuration, such as the Cisco FMC and FTD in `ar_azure_cisco_lab`.
+A bootstrap script runs when the machine first boots, before Ansible connects. AWS delivers it as user data, Azure as custom data, and GCP as a startup script in the instance metadata. Use it for what Ansible needs, such as enabling WinRM on Windows, or for appliances that read a first-boot configuration, such as the Cisco FMC and FTD in `ar_azure_cisco_lab`.
 
 ```yaml
 bootstrap:

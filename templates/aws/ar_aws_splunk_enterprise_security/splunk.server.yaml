@@ -78,8 +78,9 @@ spec:
         ar_enterprise_security_file: splunk-enterprise-security_851.spl
 
   services:
+    # essinstall --ssl_enablement auto turns on HTTPS for Splunk Web.
     - name: Splunk Web
-      scheme: http
+      scheme: https
       port: 8000
       username: admin
       password: $PASSWORD$

@@ -1,0 +1,18 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: backup-gcp
+spec:
+  server: backup
+  provider: gcp
+  location: europe-west2
+  realize:
+    server: compute-instance
+    interface: network-interface
+  gcp:
+    machineType: e2-standard-4
+    imageProject: windows-cloud
+    imageFamily: windows-2022
+    bootDisk:
+      sizeGiB: 200
+      type: pd-balanced

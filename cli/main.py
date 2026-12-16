@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> None:
     build.add_argument(
         "--local-state",
         action="store_true",
-        help="Keep Terraform state in the range folder instead of S3 or Azure Blob Storage",
+        help="Keep Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage",
     )
 
     update = actions.add_parser("update", help="Add, change, or remove config in a cyber range")

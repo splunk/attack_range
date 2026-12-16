@@ -174,7 +174,7 @@ Rules:
 - A route for `0.0.0.0/0` is invalid on a segment that has an `internet` gateway or a reachability entry, because that segment already has a default route.
 - Every other prefix keeps its normal route, so traffic inside the address space stays direct unless a route names it.
 
-Attack Range turns on forwarding for the interface that owns the `via` address: `source_dest_check` is off on AWS, and `ip_forwarding_enabled` is on in Azure. VMware bindings reject routes.
+Attack Range turns on forwarding for the interface that owns the `via` address: `source_dest_check` is off on AWS, `ip_forwarding_enabled` is on in Azure, and `can_ip_forward` is on in GCP. On GCP the route applies to the instances tagged with the `from` segment. VMware bindings reject routes.
 
 ```yaml
 routes:

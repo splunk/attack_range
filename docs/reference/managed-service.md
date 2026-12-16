@@ -2,7 +2,7 @@
 
 # ManagedService
 
-A ManagedService is a resource of the range that is not a guest. In v0.1 that is a static website on AWS. Other cloud or SaaS offerings, such as an identity provider, can follow. It says *what* the service is. A [ManagedServiceBinding](managed-service-binding.md) says which provider offering realizes it, the same way a [ServerBinding](server-binding.md) realizes a [Server](server.md).
+A ManagedService is a resource of the range that is not a guest. In v0.1 that is a static website on AWS, Azure, or GCP. Other cloud or SaaS offerings, such as an identity provider, can follow. It says *what* the service is. A [ManagedServiceBinding](managed-service-binding.md) says which provider offering realizes it, the same way a [ServerBinding](server-binding.md) realizes a [Server](server.md).
 
 Managed services are created with the infrastructure and their content is deployed last, after every server is provisioned. That order lets content carry values that provisioning produced, such as the site id a Matomo server created.
 

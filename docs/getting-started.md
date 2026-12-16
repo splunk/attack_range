@@ -6,12 +6,17 @@ This page takes you from a fresh clone to a running range. Docker is the quickes
 
 ## What you need
 
-| | AWS | Azure | VMware |
-|---|---|---|---|
-| Cloud credentials | `aws configure` or `aws sso login` (`~/.aws`), or `AWS_*` variables | `az login` (`~/.azure`), or `ARM_*` variables | `VSPHERE_SERVER`, `VSPHERE_USER`, `VSPHERE_PASSWORD` |
-| [WireGuard](https://www.wireguard.com/install/) app on your machine | yes | yes | no |
+| | AWS | Azure | GCP | VMware |
+|---|---|---|---|---|
+| Cloud credentials | `aws configure` or `aws sso login` (`~/.aws`), or `AWS_*` variables | `az login` (`~/.azure`), or `ARM_*` variables | Application Default Credentials: `gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` | `VSPHERE_SERVER`, `VSPHERE_USER`, `VSPHERE_PASSWORD` |
+| [WireGuard](https://www.wireguard.com/install/) app on your machine | yes | yes | yes | no |
 
 On Azure, Attack Range uses the subscription that `az account show` reports, unless `ARM_SUBSCRIPTION_ID` is set.
+
+On GCP, the project is `gcp.project` of the NetworkBinding when set. Otherwise it comes from `GOOGLE_PROJECT`, `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT`, or `gcloud config get-value project`. The project needs the Compute Engine and Cloud Storage APIs enabled. Linux servers are reached with SSH keys in instance metadata, so an organization policy that enforces OS Login (`compute.requireOsLogin`) breaks provisioning.
+
+> [!NOTE]
+> The Docker images don't contain the gcloud CLI, and `docker-compose.yml` doesn't mount gcloud credentials. Build GCP ranges with the CLI on your machine ([Option 2](#option-2-without-docker)).
 
 Some bundled templates use AWS Marketplace images. Subscribe to **Kali Linux** in the AWS Marketplace once before you build a template that contains a Kali server.
 
@@ -56,7 +61,7 @@ docker compose up -d
 
 **4. Build your first range**
 
-In the web console, open **Templates**, pick `aws/ar_aws_splunk_windows` (or `azure/ar_azure_splunk_windows`), and choose **Build a range from this**. See [Your first range](#your-first-range) for what happens next.
+In the web console, open **Templates**, pick `aws/ar_aws_splunk_windows` (or `azure/ar_azure_splunk_windows`, `gcp/ar_gcp_splunk_windows`), and choose **Build a range from this**. See [Your first range](#your-first-range) for what happens next.
 
 ### Everyday Docker commands
 
@@ -108,6 +113,7 @@ You need:
 
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python 3.13 and the Python dependencies, including Ansible
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or newer on your `PATH`. `uv sync` does not install it. 1.10 is the first version that locks S3 state without DynamoDB. On macOS: `brew tap hashicorp/tap && brew install hashicorp/tap/terraform`
+- For GCP, the [gcloud CLI](https://cloud.google.com/sdk/docs/install) to create Application Default Credentials
 - `ssh` and `git`. On macOS, also GNU tar (`brew install gnu-tar`) for templates that deploy Splunk apps.
 
 ```bash

@@ -1,18 +1,20 @@
 """ManagedServiceBinding document: realizes one ManagedService with a provider offering."""
 
-from typing import Literal
+from typing import Annotated, Literal, Optional, Union
 
 from pydantic import Field
 
 from .common import ApiVersion, Metadata, Name, SpecModel
 
 REALIZERS: dict[str, frozenset[str]] = {
-    "static-site": frozenset({"amplify-app"}),
+    "static-site": frozenset({"amplify-app", "storage-static-website", "storage-bucket-website"}),
 }
 """Which `realize` values can implement each ManagedService `type`."""
 
 SERVICE_ATTRIBUTES: dict[str, tuple[str, ...]] = {
     "amplify-app": ("url", "appId", "branch", "defaultDomain"),
+    "storage-static-website": ("url", "accountName", "hostname"),
+    "storage-bucket-website": ("url", "bucket", "hostname"),
 }
 """Attributes `${service.<name>.<attribute>}` can read, by `realize` value."""
 
@@ -43,8 +45,44 @@ class AwsManagedServiceBindingSpec(SpecModel):
     amplify: AmplifySettings = Field(default_factory=AmplifySettings)
 
 
-# Add other providers to this union with `Field(discriminator="provider")` once there is more than one.
-ManagedServiceBindingSpec = AwsManagedServiceBindingSpec
+class AzureStaticWebsiteSettings(SpecModel):
+    """Static website of an Azure Storage account, served from its `$web` container."""
+
+    index_document: str = Field("index.html", min_length=1)
+    error_404_document: Optional[str] = Field(None, min_length=1, alias="error404Document")
+
+
+class AzureManagedServiceBindingSpec(SpecModel):
+    """ManagedServiceBinding body for Azure."""
+
+    service: Name
+    provider: Literal["azure"]
+    location: str = Field(min_length=1)
+    realize: Literal["storage-static-website"]
+    storage: AzureStaticWebsiteSettings = Field(default_factory=AzureStaticWebsiteSettings)
+
+
+class GcpBucketWebsiteSettings(SpecModel):
+    """Public Cloud Storage bucket whose objects are served from `storage.googleapis.com`."""
+
+    index_document: str = Field("index.html", min_length=1)
+    error_404_document: Optional[str] = Field(None, min_length=1, alias="error404Document")
+
+
+class GcpManagedServiceBindingSpec(SpecModel):
+    """ManagedServiceBinding body for GCP."""
+
+    service: Name
+    provider: Literal["gcp"]
+    location: str = Field(min_length=1)
+    realize: Literal["storage-bucket-website"]
+    bucket: GcpBucketWebsiteSettings = Field(default_factory=GcpBucketWebsiteSettings)
+
+
+ManagedServiceBindingSpec = Annotated[
+    Union[AwsManagedServiceBindingSpec, AzureManagedServiceBindingSpec, GcpManagedServiceBindingSpec],
+    Field(discriminator="provider"),
+]
 
 
 class ManagedServiceBinding(SpecModel):

@@ -33,16 +33,16 @@ attack-range build my_lab.yaml --name detection-test --set 'ar.spec.perimeter={s
 
 Registers a new range under a fresh id, copies the template into the range folder, and creates it. `PATH` is a template folder or a single `.yaml` file that holds all documents.
 
-On AWS and Azure, the build stops in `wait_for_vpn` and prints a WireGuard client configuration. Import it into the WireGuard app, turn the tunnel on, and press Enter. The configuration is also written to `ranges/<id>/wireguard/client.conf`.
+On AWS, Azure, and GCP, the build stops in `wait_for_vpn` and prints a WireGuard client configuration. Import it into the WireGuard app, turn the tunnel on, and press Enter. The configuration is also written to `ranges/<id>/wireguard/client.conf`.
 
 When the build finishes, the CLI prints the id and the private and public address of every server.
 
 | Option | Meaning |
 |---|---|
 | `--name NAME` | Name stored for the range. Without it, the template's network name is used. Cloud resources keep the network name either way. 1 to 63 lowercase letters, digits, or hyphens. |
-| `--provider aws\|azure\|vmware` | Which bindings to use. Needed only when the template has bindings for more than one provider. |
+| `--provider aws\|azure\|gcp\|vmware` | Which bindings to use. Needed only when the template has bindings for more than one provider. |
 | `--set NAME.PATH=VALUE` | Replace a field before building. See [Replacing fields with --set](#replacing-fields-with---set). Repeatable. |
-| `--local-state` | Keep the Terraform state in the range folder instead of S3 or Azure Blob Storage. Later commands on this range use the same choice. |
+| `--local-state` | Keep the Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage. Later commands on this range use the same choice. |
 
 `build` always runs `terraform` from your `PATH`.
 
@@ -50,7 +50,7 @@ When the build finishes, the CLI prints the id and the private and public addres
 
 `update` changes a range that already exists. Terraform applies only the difference, and Ansible runs again only for servers whose `Server` or `ServerBinding` document was added or changed. When nothing changed, Terraform doesn't run.
 
-On AWS and Azure, `update` keeps the existing WireGuard configuration. If the tunnel doesn't reach the gateway, it asks you to turn it on.
+On AWS, Azure, and GCP, `update` keeps the existing WireGuard configuration. If the tunnel doesn't reach the gateway, it asks you to turn it on.
 
 ### update add
 
@@ -117,7 +117,7 @@ attack-range share <RANGE_ID> bob --anywhere
 attack-range unshare <RANGE_ID> alice
 ```
 
-`share` gives someone their own WireGuard configuration for a built AWS or Azure range. If the perimeter doesn't admit their address yet, `share` adds it. `unshare` revokes the configuration. See [Sharing a range](sharing.md).
+`share` gives someone their own WireGuard configuration for a built AWS, Azure, or GCP range. If the perimeter doesn't admit their address yet, `share` adds it. `unshare` revokes the configuration. See [Sharing a range](sharing.md).
 
 | Option | Command | Meaning |
 |---|---|---|
@@ -203,4 +203,5 @@ Uploads a disk image and creates an Azure managed image from it. See [Custom ima
 | `ATTACK_RANGE_STATE_*` | Terraform state location, see [Terraform](terraform.md). |
 | `AWS_PROFILE`, `AWS_*` | AWS credentials and profile |
 | `ARM_SUBSCRIPTION_ID`, `ARM_*` | Azure subscription and credentials |
+| `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_PROJECT` | GCP credentials (otherwise Application Default Credentials from gcloud) and project |
 | `VSPHERE_SERVER`, `VSPHERE_USER`, `VSPHERE_PASSWORD` | vCenter connection |

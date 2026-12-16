@@ -344,7 +344,7 @@ def _gateway_ip(record: RangeRecord) -> str:
     public_ip = wireguard.get("public_ip") if isinstance(wireguard, dict) else None
     if not isinstance(public_ip, str) or not public_ip:
         raise ShareError(
-            f"range {record.id} has no WireGuard gateway. Only built AWS and Azure ranges can be shared"
+            f"range {record.id} has no WireGuard gateway. Only built AWS, Azure, and GCP ranges can be shared"
         )
     return public_ip
 
