@@ -15,6 +15,13 @@ powershell.exe -c "winrm set winrm/config/client '@{TrustedHosts=\`"*\`"}'"
 netsh advfirewall firewall set rule group="Windows Remote Administration" new enable=yes
 netsh advfirewall firewall set rule name="Windows Remote Management (HTTP-In)" new enable=yes action=allow remoteip=any
 netsh advfirewall firewall add rule name="Port 5985" dir=in action=allow protocol=TCP localport=5985
+# Allow SMB from the lab (psexec, nxc smb, lateral movement). Explicit rule because the
+# built-in File and Printer Sharing rules only allow LocalSubnet on the Public profile.
+netsh advfirewall firewall add rule name="SMB 445" protocol=TCP dir=in localport=445 action=allow
+# Allow RPC from the lab so WMI/DCOM execution works (wmiexec, dcomexec, nxc --exec-method wmiexec):
+# 135 is the endpoint mapper; the session then moves to a dynamic RPC port.
+netsh advfirewall firewall add rule name="RPC Endpoint Mapper 135" protocol=TCP dir=in localport=RPC-EPMap action=allow
+netsh advfirewall firewall add rule name="RPC Dynamic Ports" protocol=TCP dir=in localport=RPC action=allow
 
 # Configure WinRM service for auto-start and recovery
 reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v StartWinRM /t REG_SZ /f /d "cmd.exe /c 'sc config winrm start= auto & sc start winrm'"

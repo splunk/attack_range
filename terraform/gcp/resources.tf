@@ -147,6 +147,13 @@ if (-not $existingHttpsListener) {
 
 netsh advfirewall firewall add rule name="WinRM HTTP" protocol=TCP dir=in localport=5985 action=allow
 netsh advfirewall firewall add rule name="WinRM HTTPS" protocol=TCP dir=in localport=5986 action=allow
+# Allow SMB from the lab (psexec, nxc smb, lateral movement). Explicit rule because the
+# built-in File and Printer Sharing rules only allow LocalSubnet on the Public profile.
+netsh advfirewall firewall add rule name="SMB 445" protocol=TCP dir=in localport=445 action=allow
+# Allow RPC from the lab so WMI/DCOM execution works (wmiexec, dcomexec, nxc --exec-method wmiexec):
+# 135 is the endpoint mapper; the session then moves to a dynamic RPC port.
+netsh advfirewall firewall add rule name="RPC Endpoint Mapper 135" protocol=TCP dir=in localport=RPC-EPMap action=allow
+netsh advfirewall firewall add rule name="RPC Dynamic Ports" protocol=TCP dir=in localport=RPC action=allow
 
 # Add firewall rule for RDP (port 3389)
 netsh advfirewall firewall add rule name="RDP" protocol=TCP dir=in localport=3389 action=allow
