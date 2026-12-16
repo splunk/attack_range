@@ -1,4 +1,4 @@
-export type ProviderName = "aws" | "azure" | "gcp" | "vmware";
+export type ProviderName = "aws" | "azure" | "gcp";
 
 export type BuildBody = {
   location?: string;

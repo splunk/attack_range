@@ -107,8 +107,4 @@ routes:
     via: 10.0.5.21        # the FTD's inside interface
 ```
 
-Attack Range turns on IP forwarding for the interface that owns that address: `source_dest_check: false` on AWS, `ip_forwarding_enabled` on Azure, `can_ip_forward` on GCP. VMware bindings don't support routes. See [Routes](reference/network.md#routes).
-
-## VMware
-
-A VMware range uses port groups that already exist, and creates no gateway, NAT, or firewall. The machine that runs Attack Range must reach the servers' addresses directly. Public addresses, routes, and tags are not supported. See [NetworkBinding: VMware](reference/network-binding.md#vmware).
+Attack Range turns on IP forwarding for the interface that owns that address: `source_dest_check: false` on AWS, `ip_forwarding_enabled` on Azure, `can_ip_forward` on GCP. See [Routes](reference/network.md#routes).

@@ -19,7 +19,6 @@ from attack_range.domain.entities.server_binding import (
     AzureServerBindingSpec,
     GcpServerBindingSpec,
     ServerBinding,
-    VmwareServerBindingSpec,
 )
 from attack_range.domain.value_objects.range_state import RangeState
 from attack_range.use_cases.delete_image import DeleteUploadedImageOutputBoundary, DeleteUploadedImageOutputDto
@@ -459,13 +458,6 @@ def _machine(binding: ServerBinding) -> str:
     if isinstance(spec, GcpServerBindingSpec):
         image = spec.gcp.image or f"{spec.gcp.image_project}/{spec.gcp.image_family}"
         return f"{spec.gcp.machine_type}  {image}".strip()
-    if isinstance(spec, VmwareServerBindingSpec):
-        parts = [spec.vmware.template]
-        if spec.vmware.cpu is not None:
-            parts.append(f"{spec.vmware.cpu} cpu")
-        if spec.vmware.memory_mib is not None:
-            parts.append(f"{spec.vmware.memory_mib} MiB")
-        return "  ".join(parts)
     return ""
 
 

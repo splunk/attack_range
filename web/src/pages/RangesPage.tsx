@@ -57,7 +57,6 @@ export function RangesPage() {
           <option value="aws">AWS</option>
           <option value="azure">Azure</option>
           <option value="gcp">GCP</option>
-          <option value="vmware">VMware</option>
         </SelectInput>
         <SelectInput value={state} onChange={(event) => setState(event.target.value)} aria-label="State">
           <option value="">All states</option>

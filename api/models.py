@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-ProviderName = Literal["aws", "azure", "gcp", "vmware"]
+ProviderName = Literal["aws", "azure", "gcp"]
 
 
 class ErrorResponse(BaseModel):

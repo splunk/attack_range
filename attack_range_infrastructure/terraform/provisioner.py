@@ -22,7 +22,6 @@ from .renderers.aws import AwsRenderer
 from .renderers.azure import AzureRenderer
 from .renderers.base import RenderError, Renderer
 from .renderers.gcp import GcpRenderer
-from .renderers.vmware import VmwareRenderer
 
 CONFIG_FILE = "main.tf.json"
 PLAN_FILE = "tfplan"
@@ -33,12 +32,11 @@ class TerraformProvisioner(Provisioner):
     """Provisions a cyber range with Terraform.
 
     The code of a registered range goes to `ranges/<id>/terraform/` in the home folder. State
-    lives in S3 for AWS, in Azure Blob Storage for Azure, in Cloud Storage for GCP, and next
-    to the code for VMware,
+    lives in S3 for AWS, in Azure Blob Storage for Azure, in Cloud Storage for GCP,
     unless `backends` says otherwise. Existing local state is copied into a new backend on
     the next init. A range without an id is planned in `plans/<name>-<provider>/` with local
     state and cannot be applied. Credentials come from the usual environment variables
-    (AWS_*, ARM_*, GOOGLE_* and Application Default Credentials, VSPHERE_*).
+    (AWS_*, ARM_*, GOOGLE_* and Application Default Credentials).
     """
 
     def __init__(
@@ -56,13 +54,11 @@ class TerraformProvisioner(Provisioner):
             "aws": AwsRenderer(),
             "azure": AzureRenderer(),
             "gcp": GcpRenderer(),
-            "vmware": VmwareRenderer(),
         }
         self.backends: dict[Provider, TerraformBackend] = backends or {
             "aws": S3Backend(),
             "azure": AzureBlobBackend(),
             "gcp": GcsBackend(),
-            "vmware": LocalBackend(),
         }
 
     def directory(self, cyber_range: CyberRange) -> Path:

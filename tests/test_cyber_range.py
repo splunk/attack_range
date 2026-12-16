@@ -16,7 +16,7 @@ def test_loads_ar_template(ar_template_dir: Path) -> None:
     assert set(cyber_range.server_bindings) == {"splunk", "win"}
 
 
-@pytest.mark.parametrize("provider", ["aws", "azure", "vmware"])
+@pytest.mark.parametrize("provider", ["aws", "azure"])
 def test_selects_bindings_of_provider(lab_dir: Path, provider: str) -> None:
     cyber_range = load_cyber_range(lab_dir, provider)
 
@@ -30,7 +30,7 @@ def test_infers_the_only_provider(ar_template_dir: Path) -> None:
 
 
 def test_needs_provider_when_several_are_bound(lab_dir: Path) -> None:
-    with pytest.raises(CyberRangeError, match="choose a provider; the NetworkBindings name aws, azure, vmware"):
+    with pytest.raises(CyberRangeError, match="choose a provider; the NetworkBindings name aws, azure"):
         load_cyber_range(lab_dir)
 
 

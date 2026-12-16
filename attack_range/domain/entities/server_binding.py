@@ -1,6 +1,5 @@
-"""ServerBinding document: realizes one Server on AWS, Azure, GCP, or VMware."""
+"""ServerBinding document: realizes one Server on AWS, Azure, or GCP."""
 
-from ipaddress import IPv4Address
 from typing import Annotated, Literal, Optional, Union
 
 from pydantic import Field, StringConstraints, model_validator
@@ -195,52 +194,8 @@ class GcpServerBindingSpec(SpecModel):
     gcp: GcpServerSettings
 
 
-class VmwareServerRealize(SpecModel):
-    """VMware resource kinds. vSphere has no public-address resource."""
-
-    server: Literal["virtual-machine"]
-    interface: Literal["nic"]
-
-
-class VmwareDisk(SpecModel):
-    """System disk."""
-
-    size_gib: Optional[int] = Field(None, gt=0, alias="sizeGiB")
-
-
-class VmwareServerSettings(SpecModel):
-    """vSphere machine settings. Set exactly one of `cluster` or `host`."""
-
-    datacenter: Optional[str] = None
-    cluster: Optional[str] = None
-    host: Optional[str] = None
-    datastore: str = Field(min_length=1)
-    template: str = Field(min_length=1)
-    folder: Optional[str] = None
-    cpu: Optional[int] = Field(None, gt=0)
-    memory_mib: Optional[int] = Field(None, gt=0, alias="memoryMiB")
-    disk: Optional[VmwareDisk] = None
-    dns: Optional[list[IPv4Address]] = None
-
-    @model_validator(mode="after")
-    def _cluster_or_host(self) -> "VmwareServerSettings":
-        if (self.cluster is None) == (self.host is None):
-            raise ValueError("vmware sets exactly one of cluster or host")
-        return self
-
-
-class VmwareServerBindingSpec(SpecModel):
-    """ServerBinding body for VMware."""
-
-    server: Name
-    provider: Literal["vmware"]
-    location: str = Field(min_length=1)
-    realize: VmwareServerRealize
-    vmware: VmwareServerSettings
-
-
 ServerBindingSpec = Annotated[
-    Union[AwsServerBindingSpec, AzureServerBindingSpec, GcpServerBindingSpec, VmwareServerBindingSpec],
+    Union[AwsServerBindingSpec, AzureServerBindingSpec, GcpServerBindingSpec],
     Field(discriminator="provider"),
 ]
 

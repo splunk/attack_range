@@ -121,7 +121,7 @@ def test_import_copies_documents_and_user_data(home: AttackRangeHome, lab_dir: P
     assert sorted(path.name for path in target.glob("*.yaml")) == sorted(path.name for path in lab_dir.glob("*.yaml"))
     assert (target / "user-data" / "app-1.ps1").is_file()
     assert not (target / "README.txt").exists()
-    cyber_range = documents.load(range_id, "vmware")
+    cyber_range = documents.load(range_id, "aws")
     assert cyber_range.id == range_id
     assert cyber_range.name == "lab"
 

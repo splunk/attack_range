@@ -73,11 +73,9 @@ Rules worth knowing:
 
 ## The WireGuard gateway
 
-Every AWS, Azure, and GCP range gets one extra server: a small Ubuntu machine with a public address that runs WireGuard. It is not part of your template. Attack Range adds it to the internet-facing segment.
+Every range gets one extra server: a small Ubuntu machine with a public address that runs WireGuard. It is not part of your template. Attack Range adds it to the internet-facing segment.
 
 Your servers usually sit on a private segment without public addresses. Ansible, your browser, and your RDP client reach them through the tunnel to the gateway. That is why every build stops in `wait_for_vpn` until you connect. [Networking and the VPN](networking.md) explains the details.
-
-VMware ranges have no gateway. Attack Range expects the machine that runs it to reach the port groups directly.
 
 ## User name and password
 

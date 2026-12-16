@@ -507,7 +507,7 @@ export function RangeDetailPage() {
 }
 
 function providerLabel(provider: string): string {
-  const known: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "GCP", vmware: "VMware" };
+  const known: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "GCP" };
   return known[provider] ?? provider;
 }
 

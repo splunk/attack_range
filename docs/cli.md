@@ -40,7 +40,7 @@ When the build finishes, the CLI prints the id and the private and public addres
 | Option | Meaning |
 |---|---|
 | `--name NAME` | Name stored for the range. Without it, the template's network name is used. Cloud resources keep the network name either way. 1 to 63 lowercase letters, digits, or hyphens. |
-| `--provider aws\|azure\|gcp\|vmware` | Which bindings to use. Needed only when the template has bindings for more than one provider. |
+| `--provider aws\|azure\|gcp` | Which bindings to use. Needed only when the template has bindings for more than one provider. |
 | `--set NAME.PATH=VALUE` | Replace a field before building. See [Replacing fields with --set](#replacing-fields-with---set). Repeatable. |
 | `--local-state` | Keep the Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage. Later commands on this range use the same choice. |
 
@@ -204,4 +204,3 @@ Uploads a disk image and creates an Azure managed image from it. See [Custom ima
 | `AWS_PROFILE`, `AWS_*` | AWS credentials and profile |
 | `ARM_SUBSCRIPTION_ID`, `ARM_*` | Azure subscription and credentials |
 | `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_PROJECT` | GCP credentials (otherwise Application Default Credentials from gcloud) and project |
-| `VSPHERE_SERVER`, `VSPHERE_USER`, `VSPHERE_PASSWORD` | vCenter connection |

@@ -1,8 +1,8 @@
-"""NetworkBinding document: realizes one Network on AWS, Azure, GCP, or VMware."""
+"""NetworkBinding document: realizes one Network on AWS, Azure, or GCP."""
 
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import AfterValidator, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, Field, StringConstraints
 
 from .common import ApiVersion, Metadata, Name, SpecModel
 
@@ -103,49 +103,8 @@ class GcpNetworkBindingSpec(SpecModel):
     gcp: GcpNetworkSettings = Field(default_factory=GcpNetworkSettings)
 
 
-class VmwareNetworkRealize(SpecModel):
-    """VMware mapping. v0.1 maps segments onto existing port groups and emits no network objects."""
-
-    network: Literal["existing"]
-    segment: Literal["port-group"]
-    internet: Optional[Literal["existing"]] = None
-    nat: Optional[Literal["existing"]] = None
-    filter: Optional[Literal["existing"]] = None
-
-
-class VmwarePortGroup(SpecModel):
-    """Existing port group for one segment."""
-
-    port_group: str = Field(min_length=1)
-
-
-class VmwareNetworkSettings(SpecModel):
-    """Datacenter and the port group of every segment."""
-
-    datacenter: str = Field(min_length=1)
-    segments: dict[Name, VmwarePortGroup] = Field(min_length=1)
-
-
-class VmwareNetworkBindingSpec(SpecModel):
-    """NetworkBinding body for VMware."""
-
-    network: Name
-    provider: Literal["vmware"]
-    location: str = Field(min_length=1)
-    tags: Tags = Field(default_factory=dict)
-    realize: VmwareNetworkRealize
-    vmware: VmwareNetworkSettings
-
-    @field_validator("tags")
-    @classmethod
-    def _no_tags(cls, tags: Tags) -> Tags:
-        if tags:
-            raise ValueError("VMware bindings do not support tags in v0.1")
-        return tags
-
-
 NetworkBindingSpec = Annotated[
-    Union[AwsNetworkBindingSpec, AzureNetworkBindingSpec, GcpNetworkBindingSpec, VmwareNetworkBindingSpec],
+    Union[AwsNetworkBindingSpec, AzureNetworkBindingSpec, GcpNetworkBindingSpec],
     Field(discriminator="provider"),
 ]
 

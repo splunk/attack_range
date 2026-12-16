@@ -6,10 +6,10 @@ This page takes you from a fresh clone to a running range. Docker is the quickes
 
 ## What you need
 
-| | AWS | Azure | GCP | VMware |
-|---|---|---|---|---|
-| Cloud credentials | `aws configure` or `aws sso login` (`~/.aws`), or `AWS_*` variables | `az login` (`~/.azure`), or `ARM_*` variables | Application Default Credentials: `gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` | `VSPHERE_SERVER`, `VSPHERE_USER`, `VSPHERE_PASSWORD` |
-| [WireGuard](https://www.wireguard.com/install/) app on your machine | yes | yes | yes | no |
+| | AWS | Azure | GCP |
+|---|---|---|---|
+| Cloud credentials | `aws configure` or `aws sso login` (`~/.aws`), or `AWS_*` variables | `az login` (`~/.azure`), or `ARM_*` variables | Application Default Credentials: `gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` |
+| [WireGuard](https://www.wireguard.com/install/) app on your machine | yes | yes | yes |
 
 On Azure, Attack Range uses the subscription that `az account show` reports, unless `ARM_SUBSCRIPTION_ID` is set.
 

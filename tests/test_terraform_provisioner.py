@@ -105,12 +105,6 @@ def test_local_state_range_keeps_state_locally(home: AttackRangeHome, template) 
     assert "backend" not in json.loads((directory / CONFIG_FILE).read_text())["terraform"]
 
 
-def test_vmware_keeps_local_state(home: AttackRangeHome, lab_dir: Path) -> None:
-    directory = TerraformProvisioner(home).render(registered(load_cyber_range(lab_dir, "vmware")))
-
-    assert "backend" not in json.loads((directory / CONFIG_FILE).read_text())["terraform"]
-
-
 def test_init_prepares_backend_and_passes_config(home: AttackRangeHome, cyber_range) -> None:
     backend = FakeBackend()
     provisioner = RecordingProvisioner(home, backend=backend)

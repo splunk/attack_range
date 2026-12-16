@@ -2,7 +2,7 @@
 
 ![Attack Range logo](attack_range.png)
 
-The Splunk Attack Range builds instrumented lab environments for detection development and testing. You describe a lab in a few provider-neutral YAML documents, and Attack Range creates it on AWS, Azure, Google Cloud (GCP), or VMware vSphere with Terraform, configures the machines with Ansible, and sends their logs to Splunk.
+The Splunk Attack Range builds instrumented lab environments for detection development and testing. You describe a lab in a few provider-neutral YAML documents, and Attack Range creates it on AWS, Azure, or Google Cloud (GCP) with Terraform, configures the machines with Ansible, and sends their logs to Splunk.
 
 ```text
  template (YAML)  ──►  Terraform  ──►  WireGuard gateway  ──►  Ansible roles  ──►  built range

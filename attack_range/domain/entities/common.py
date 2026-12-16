@@ -37,7 +37,7 @@ FileName = Annotated[str, StringConstraints(pattern=r"^[^/\\]+\.[^/\\.]+$")]
 """File name with an extension and no path separator."""
 
 ApiVersion = Literal["v0.1"]
-Provider = Literal["aws", "azure", "gcp", "vmware"]
+Provider = Literal["aws", "azure", "gcp"]
 
 
 class SpecModel(BaseModel):

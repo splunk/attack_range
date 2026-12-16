@@ -30,7 +30,6 @@ def set_tags(binding: Path, tags: object) -> None:
 
 def test_binding_tags_reach_the_cyber_range(lab_dir: Path) -> None:
     assert load_cyber_range(lab_dir, "aws").tags == TAGS
-    assert load_cyber_range(lab_dir, "vmware").tags == {}
 
 
 @pytest.mark.parametrize(
@@ -52,13 +51,6 @@ def test_invalid_tags_are_rejected(lab_dir: Path, tags: dict, message: str) -> N
 
     with pytest.raises(CyberRangeError, match=message):
         load_cyber_range(lab_dir, "aws")
-
-
-def test_vmware_rejects_tags(lab_dir: Path) -> None:
-    set_tags(lab_dir / "lab.network-binding.vmware.yaml", TAGS)
-
-    with pytest.raises(CyberRangeError, match="VMware bindings do not support tags"):
-        load_cyber_range(lab_dir, "vmware")
 
 
 def test_aws_uses_provider_default_tags(lab_dir: Path) -> None:

@@ -184,7 +184,6 @@ export function NewRangePage() {
                     <option value="aws">AWS</option>
                     <option value="azure">Azure</option>
                     <option value="gcp">GCP</option>
-                    <option value="vmware">VMware</option>
                   </SelectInput>
                 </Field>
               </div>

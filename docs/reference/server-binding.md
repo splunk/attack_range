@@ -4,7 +4,7 @@
 
 A ServerBinding realizes one [Server](server.md) on one provider. It is a separate kind from [NetworkBinding](network-binding.md). The server document stays free of instance types, image ids, disk types, and placement.
 
-`provider` and `location` match the NetworkBinding that realizes `server.spec.network`. Attack Range places each interface in the subnet or port group that the NetworkBinding emitted for that segment.
+`provider` and `location` match the NetworkBinding that realizes `server.spec.network`. Attack Range places each interface in the subnet that the NetworkBinding emitted for that segment.
 
 ## Envelope
 
@@ -21,13 +21,12 @@ A ServerBinding realizes one [Server](server.md) on one provider. It is a separa
 | Field | Required | Meaning |
 |---|---|---|
 | `server` | yes | `metadata.name` of the server to realize. |
-| `provider` | yes | `aws`, `azure`, `gcp`, or `vmware`. |
+| `provider` | yes | `aws`, `azure`, or `gcp`. |
 | `location` | yes | Same location as the matching NetworkBinding. |
 | `realize` | yes | Map from server functions to provider resource kinds. |
 | `aws` | when `provider` is `aws` | EC2 machine settings. |
 | `azure` | when `provider` is `azure` | Azure VM settings. |
 | `gcp` | when `provider` is `gcp` | Compute Engine instance settings. |
-| `vmware` | when `provider` is `vmware` | vSphere machine settings. |
 
 The block that matches `provider` is required. The other provider blocks are absent.
 
@@ -101,25 +100,6 @@ A server with `access.password` is treated as Windows. Its instance name is cut 
 Any other server gets the authorized keys and the range key for `access.username` in the `ssh-keys` metadata, and `enable-oslogin` is set to `FALSE`. A bootstrap file that starts with `#cloud-config` is delivered as `user-data`. Any other file is the `startup-script`. An organization policy that enforces OS Login (`compute.requireOsLogin`) blocks the SSH keys, and provisioning cannot connect.
 
 GCP has no public Kali Linux image. The `kali` servers in the GCP templates boot `debian-cloud/debian-12`, and `kali.gcp.sh` converts them to Kali Rolling with `kali-linux-headless` on first boot. That takes about 20 minutes.
-
-## VMware
-
-`location` matches the NetworkBinding site. `realize.server` is `virtual-machine` and `realize.interface` is `nic`. vSphere has no public-address resource, so `realize` omits `public`, and an interface with `public: true` makes this binding invalid.
-
-| Field | Required | Meaning |
-|---|---|---|
-| `vmware.datacenter` | no | Datacenter. When omitted, Attack Range uses `vmware.datacenter` from the NetworkBinding. |
-| `vmware.cluster` | one of `cluster`, `host` | Cluster that will run the VM. |
-| `vmware.host` | one of `cluster`, `host` | Standalone host that will run the VM. |
-| `vmware.datastore` | yes | Datastore for the VM files. |
-| `vmware.template` | yes | Existing template to clone. |
-| `vmware.folder` | no | VM folder. |
-| `vmware.cpu` | no | vCPU count. When omitted, the template value is kept. |
-| `vmware.memoryMiB` | no | Memory in MiB. When omitted, the template value is kept. |
-| `vmware.disk.sizeGiB` | no | System disk size in GiB. When omitted, the template disk size is kept. |
-| `vmware.dns` | no | DNS server addresses written by Linux guest customization. |
-
-Attack Range fills guest customization from the network. Each NIC's port group is the NetworkBinding port group for that segment. The address, netmask, and gateway come from the interface address and the segment. The guest hostname is `metadata.name` of the server. v0.1 does not deliver the `bootstrap.userData` file. The template already contains the authorized keys and the rest of the guest setup.
 
 ## Examples
 
@@ -207,24 +187,3 @@ spec:
       type: pd-balanced
 ```
 
-VMware:
-
-```yaml
-apiVersion: v0.1
-kind: ServerBinding
-metadata:
-  name: splunk-vmware
-spec:
-  server: splunk
-  provider: vmware
-  location: site-1
-  realize:
-    server: virtual-machine
-    interface: nic
-  vmware:
-    cluster: cluster-1
-    datastore: datastore-1
-    template: ubuntu-22.04-template
-    cpu: 4
-    memoryMiB: 16384
-```

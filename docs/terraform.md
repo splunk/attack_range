@@ -13,7 +13,6 @@ The code for a range is in `~/.attack_range/ranges/<id>/terraform/`. Attack Rang
 | AWS | `hashicorp/aws` | VPC, subnets, internet and NAT gateways, security groups, network interfaces, elastic IPs, instances, the EC2 key pair, and Amplify apps |
 | Azure | `hashicorp/azurerm` | Resource group, virtual network, subnets, NAT gateways, network security groups, NICs, public IPs, and VMs |
 | GCP | `hashicorp/google` | VPC network, subnetworks, routes, Cloud Routers with Cloud NAT, firewall rules, static external IPs, Compute Engine instances, and Cloud Storage buckets |
-| VMware | `hashicorp/vsphere` | VMs cloned from templates onto existing port groups |
 
 Terraform 1.10 or newer is required.
 
@@ -24,7 +23,6 @@ Terraform 1.10 or newer is required.
 | AWS | S3 bucket `attack-range-tfstate-<account id>-<region>`. Versioned, encrypted, public access blocked, locked with S3 lock files. |
 | Azure | Storage account `artfstate<hash>` in resource group `attack-range-tfstate`, container `tfstate`, locked with blob leases |
 | GCP | Cloud Storage bucket `attack-range-tfstate-<hash of project and region>`. Versioned, uniform bucket-level access, public access prevention enforced. GCS locks the state itself. |
-| VMware | `terraform.tfstate` in the range's `terraform/` folder |
 
 All ranges in an account (subscription, project) and region share the bucket or storage account. Attack Range creates it on first use and never deletes it, not even on `destroy`. Each range has its own key, `<prefix>/<range id>/terraform.tfstate`, so ranges never share state. On GCP the key is `<prefix>/<range id>/default.tfstate`.
 
@@ -67,7 +65,6 @@ spec:
 | AWS | `default_tags` of the AWS provider, so every taggable resource gets them |
 | Azure | Merged into the tags of every taggable resource |
 | GCP | Labels in `default_labels` of the `google` provider. Keys and values are lowercased, and characters other than letters, digits, `_`, and `-` become `_`, and both are cut to 63 characters. Every resource that supports labels also gets the `attack-range` label. |
-| VMware | Not supported. A VMware binding with tags is rejected. |
 
 Keys have 1 to 128 characters and values at most 256. Keys must not start with `aws:`, `azure`, or `goog`, must not contain `< > % & \ ? /`, and must not be `Name` or `attack-range`.
 

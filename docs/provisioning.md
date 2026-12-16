@@ -112,7 +112,7 @@ bootstrap:
   userData: win.ps1
 ```
 
-`win.ps1` is built in: it reads `attack_range_infrastructure/config/user_data/win.<provider>.ps1`. Any other name is read from the template's `user-data/` folder. When `bootstrap` is omitted, a built-in file named `<server>.<provider>.*` is used if one exists. VMware doesn't deliver bootstrap scripts.
+`win.ps1` is built in: it reads `attack_range_infrastructure/config/user_data/win.<provider>.ps1`. Any other name is read from the template's `user-data/` folder. When `bootstrap` is omitted, a built-in file named `<server>.<provider>.*` is used if one exists.
 
 ## Running attacks
 

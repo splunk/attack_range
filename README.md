@@ -1,7 +1,7 @@
 # Splunk Attack Range v6
 ![Attack Range Logo](docs/attack_range.png)
 
-The Splunk Attack Range builds instrumented lab environments for detection development and testing. A range is described in a few provider-neutral YAML documents and realized on AWS, Azure, Google Cloud (GCP), or VMware vSphere with Terraform.
+The Splunk Attack Range builds instrumented lab environments for detection development and testing. A range is described in a few provider-neutral YAML documents and realized on AWS, Azure, or Google Cloud (GCP) with Terraform.
 
 📖 **Documentation:** [docs/README.md](docs/README.md)
 
@@ -90,7 +90,7 @@ Copy [`docker/.env.example`](docker/.env.example) to `docker/.env` to change the
 
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or newer, installed separately (`uv sync` does not install it). `build` runs `terraform` from your `PATH`. `update` and `destroy` do the same, or use the path given with `--terraform`. Version 1.10 is the first that can lock S3 state without DynamoDB. On macOS: `brew tap hashicorp/tap && brew install hashicorp/tap/terraform`
-- Credentials for your provider in the usual places: `~/.aws` or `AWS_*` for AWS, `az login` or `ARM_*` for Azure (the subscription is the one from `az account show`, unless `ARM_SUBSCRIPTION_ID` is set), Application Default Credentials (`gcloud auth application-default login`) for GCP (the project is `gcp.project` of the NetworkBinding, or `GOOGLE_CLOUD_PROJECT` and the related variables, or `gcloud config get-value project`), `VSPHERE_SERVER`, `VSPHERE_USER`, and `VSPHERE_PASSWORD` for VMware
+- Credentials for your provider in the usual places: `~/.aws` or `AWS_*` for AWS, `az login` or `ARM_*` for Azure (the subscription is the one from `az account show`, unless `ARM_SUBSCRIPTION_ID` is set), Application Default Credentials (`gcloud auth application-default login`) for GCP (the project is `gcp.project` of the NetworkBinding, or `GOOGLE_CLOUD_PROJECT` and the related variables, or `gcloud config get-value project`)
 
 **Install**
 
@@ -131,7 +131,7 @@ uv run attack-range upload delete IMAGE           # delete an uploaded image and
 | Option | Command | Meaning |
 |--------|---------|---------|
 | `--name NAME` | `build` | Name stored for this range. Optional. Without it, the template network name is used. |
-| `--provider aws\|azure\|gcp\|vmware` | `build` | Which bindings to use. Needed only when the template binds the network to more than one provider, like [`tmp`](tmp). |
+| `--provider aws\|azure\|gcp` | `build` | Which bindings to use. Needed only when the template binds the network to more than one provider, like [`tmp`](tmp). |
 | `--set NAME.PATH=VALUE` | `build`, `update add`, `update change` | Replace a field. Repeat the option for several fields. `NAME` is the document name, or `*` for every document of this provider that has the field. `VALUE` is YAML. |
 | `--local-state` | `build` | Keep the Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage. `destroy` uses the same choice. |
 | `--terraform BIN` | `update`, `destroy` | Terraform binary to run. Default: `terraform`. `build` always runs `terraform` from `PATH`. |
@@ -312,7 +312,6 @@ spec:
 | AWS | `default_tags` of the `aws` provider, so every taggable resource gets them |
 | Azure | Merged into the `tags` of every taggable resource (resource group, virtual network, public IPs, NAT gateways, NSGs, NICs, VMs) |
 | GCP | `default_labels` of the `google` provider. Keys and values are lowercased, other characters become `_`, and every resource also gets the `attack-range` label |
-| VMware | Not supported in v0.1; a VMware binding with tags is rejected |
 
 Keys are 1 to 128 characters and values at most 256. Keys must not start with `aws:`, `azure`, or `goog`, must not contain `< > % & \ ? /`, and must not be `Name` or `attack-range`, which Attack Range sets itself.
 
@@ -327,7 +326,6 @@ The documents are validated before anything runs: every reference must exist, ad
 | AWS | S3 bucket `attack-range-tfstate-<account id>-<region>`: versioned, encrypted, public access blocked, locked with S3 lock files |
 | Azure | Storage account `artfstate<hash>` in resource group `attack-range-tfstate`, container `tfstate`, locked with blob leases |
 | GCP | Cloud Storage bucket `attack-range-tfstate-<hash of project and region>`: versioned, public access prevention enforced, locked by GCS; key `<prefix>/<range id>/default.tfstate` |
-| VMware | `terraform.tfstate` in `ranges/<range id>/terraform/` |
 
 The bucket or storage account is shared by all ranges in an account (subscription, project) and region. It is created on first use and is never deleted, including by `destroy`. Each range gets its own key, `<prefix>/<range id>/terraform.tfstate`, so ranges built from the same template never share state. Existing local state is copied into the remote store on the next run.
 

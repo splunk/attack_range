@@ -17,7 +17,7 @@ def terraform(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["terraform", *args, "-no-color"], cwd=directory, capture_output=True, text=True)
 
 
-@pytest.mark.parametrize("provider", ["aws", "azure", "vmware"])
+@pytest.mark.parametrize("provider", ["aws", "azure"])
 def test_rendered_code_is_valid(home: AttackRangeHome, lab_dir: Path, provider: str) -> None:
     directory = TerraformProvisioner(home).render(load_cyber_range(lab_dir, provider))
 
