@@ -1,0 +1,25 @@
+# Use patched forks of the Windows roles instead of the Ansible Galaxy releases.
+# These forks carry GCP fixes (WinRM waits after reboots, Defender uninstall retries,
+# domain-join hostname fixes) that are not yet published to Galaxy.
+#
+# Setup (see docs/source/ansible-roles.md, "Using the patched Windows role forks"):
+#   1. Clone the forks next to this repo (so they sit beside attack_range/):
+#        git clone -b gcp-post-reboot-delay https://github.com/stacypurcell-collab/ludus_ar_windows.git
+#        git clone -b gcp-dc-reboot-wait    https://github.com/stacypurcell-collab/ar_domain_controller.git
+#        git clone -b gcp-join-reboot-wait  https://github.com/stacypurcell-collab/ar_domain_join.git
+#   2. cp docker/docker-compose.override.example.yml docker/docker-compose.override.yml
+#   3. cp docker/.env.example docker/.env and uncomment the ATTACK_RANGE_LOCAL_ROLES line for these roles
+#   4. docker compose up -d --build   (from the docker/ folder)
+#
+# Paths are relative to this docker/ folder: ../../<role> is the folder beside attack_range/.
+services:
+  api:
+    volumes:
+      - ../../ludus_ar_windows:/local_roles/ludus_ar_windows:ro
+      - ../../ar_domain_controller:/local_roles/ar_domain_controller:ro
+      - ../../ar_domain_join:/local_roles/ar_domain_join:ro
+  attack_range:
+    volumes:
+      - ../../ludus_ar_windows:/local_roles/ludus_ar_windows:ro
+      - ../../ar_domain_controller:/local_roles/ar_domain_controller:ro
+      - ../../ar_domain_join:/local_roles/ar_domain_join:ro

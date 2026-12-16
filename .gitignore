@@ -216,3 +216,6 @@ venv.bak/
 #state directories
 terraform/state/*
 !terraform/state/state.md
+
+# Local Docker Compose overrides (copy from docker/docker-compose.override.example.yml)
+docker/docker-compose.override.yml

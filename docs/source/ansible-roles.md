@@ -107,6 +107,39 @@ Keys must match the role name in your template exactly. During build, overridden
 
 Roles not listed in `ATTACK_RANGE_LOCAL_ROLES` continue to install from Ansible Galaxy.
 
+### Using the patched Windows role forks
+
+Three Windows roles have GCP fixes in forks that are not yet published to Ansible Galaxy:
+
+| Role in templates | Fork and branch | Fixes |
+|---|---|---|
+| `P4T12ICK.ludus_ar_windows` | `stacypurcell-collab/ludus_ar_windows`, `gcp-post-reboot-delay` | Wait for WinRM on first boot and after reboots; retry the Defender uninstall |
+| `P4T12ICK.ar_domain_controller` | `stacypurcell-collab/ar_domain_controller`, `gcp-dc-reboot-wait` | Wait for WinRM after the DC promotion reboot; retry DC membership |
+| `P4T12ICK.ar_domain_join` | `stacypurcell-collab/ar_domain_join`, `gcp-join-reboot-wait` | Wait for WinRM after reboots; join with a unique hostname (GCP NetBIOS collision) |
+
+To use them with Docker Compose:
+
+1. Clone the forks beside this repository, so the folder holds `attack_range/` and the three role folders side by side:
+
+   ```bash
+   cd ..   # the folder that contains attack_range/
+   git clone -b gcp-post-reboot-delay https://github.com/stacypurcell-collab/ludus_ar_windows.git
+   git clone -b gcp-dc-reboot-wait    https://github.com/stacypurcell-collab/ar_domain_controller.git
+   git clone -b gcp-join-reboot-wait  https://github.com/stacypurcell-collab/ar_domain_join.git
+   ```
+
+2. Copy the example override, which mounts the forks into the containers:
+
+   ```bash
+   cd attack_range/docker
+   cp docker-compose.override.example.yml docker-compose.override.yml
+   ```
+
+3. Copy `.env.example` to `.env` and uncomment the `ATTACK_RANGE_LOCAL_ROLES` line for these roles.
+4. Start (or rebuild) the stack from the `docker/` folder: `docker compose up -d --build`.
+
+`docker-compose.override.yml` and `.env` are ignored by git, so local changes to them are never committed. Once the fixes are merged upstream and published to Galaxy, remove the override and the `.env` line to go back to the Galaxy releases.
+
 ## Cisco FMC Galaxy role
 
 The `P4T12ICK.ar_cisco_fmc` role waits for the FMC REST API and for FTDv to finish booting, starts a 90-day Smart License evaluation (required before FMCv will accept FTD), creates a lab access policy, then registers FTDv and waits until the device appears in FMC. FMC accepting registration (`202`) is not enough — first boot plus sftunnel join often takes another 10–30 minutes. Seeing FTD under **Devices** is registration success, not a successful policy deploy. The REST add-device API defaults the performance tier to **FTDv50** (12 vCPU / 24 GB); this lab uses `c5.xlarge` (4 vCPU / 8 GB), so the role registers **FTDv5**, names Ethernet0/0 `outside` (`10.0.4.x`) and Ethernet0/1 `inside` (`10.0.5.x`), and submits the first deploy. Use it from the `aws/cisco_fmc_ftd_aws` template. The AWS account must already be subscribed to the Cisco FMCv and FTDv Marketplace listings. **FMC/FTD logging to Splunk is not automated** — configure Audit Log and Integrations > Splunk in the FMC GUI after the build (see [Templates](templates.md#cisco_fmc_ftd_aws)).
