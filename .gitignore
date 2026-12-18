@@ -134,3 +134,11 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+
+# AI agent skills: installed by `npx skills install` from skills-lock.json. Commit the lock
+# file, not the skills. .lola/ holds personal lola installs, which the project doesn't use.
+.agents/
+.lola/
+.claude/skills/
+.claude/commands/
+.claude/settings.local.json

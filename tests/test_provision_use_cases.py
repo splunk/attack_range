@@ -13,6 +13,7 @@ from attack_range.application.provisioner import ProvisionResult, Provisioner, P
 from attack_range.application.range_documents import RangeDocuments
 from attack_range.application.range_store import RangeNotFound
 from attack_range.application.repository import CyberRangeRepository
+from attack_range.application.templates import TemplateCatalog, TemplateNotFound
 from attack_range_infrastructure.storage.file_cyber_range_repository import FileCyberRangeRepository
 from attack_range.domain.entities.common import Provider
 from attack_range.domain.entities.range_record import RangeRecord
@@ -46,6 +47,15 @@ class InMemoryRepository(CyberRangeRepository):
 
     def read(self, location: Path) -> tuple[list[Document], dict[str, str]]:
         raise NotImplementedError
+
+
+class InMemoryTemplates(TemplateCatalog):
+    """Every template name is the folder `range`, except `missing`."""
+
+    def directory(self, name: str) -> Path:
+        if name == "missing":
+            raise TemplateNotFound(f"no template named {name}")
+        return Path("range")
 
 
 class InMemoryDocuments(RangeDocuments):
@@ -163,8 +173,9 @@ def build(
         documents=documents or InMemoryDocuments(cyber_range),
         store=store,
         provisioner=provisioner,
+        templates=InMemoryTemplates(),
     ).execute(BuildInputDto(
-        location=Path("range"), provider="aws", local_state=local_state, user_name=user_name, name=name,
+        template="ar", local_state=local_state, user_name=user_name, name=name,
     ))
     return boundary.presented
 
@@ -201,7 +212,8 @@ def test_build_rejects_a_bad_name() -> None:
         documents=InMemoryDocuments(cast(CyberRange, None)),
         store=store,
         provisioner=RecordingProvisioner(),
-    ).execute(BuildInputDto(location=Path("range"), name="Bad Name"))
+        templates=InMemoryTemplates(),
+    ).execute(BuildInputDto(template="ar", name="Bad Name"))
 
     assert boundary.presented is not None
     assert boundary.presented.success is False
@@ -294,9 +306,10 @@ def test_build_connects_the_vpn_before_provisioning_servers(
         documents=InMemoryDocuments(cyber_range),
         store=store,
         provisioner=RecordingProvisioner(ProvisionResult(success=True, output="ok", outputs=outputs)),
+        templates=InMemoryTemplates(),
         guests=Guests(),
         operator=Prompt(),
-    ).execute(BuildInputDto(location=Path("range"), provider="aws"))
+    ).execute(BuildInputDto(template="ar"))
 
     assert events == [
         ("gateway", "203.0.113.10"),
@@ -469,12 +482,33 @@ def test_build_with_invalid_template_registers_nothing(store: InMemoryRangeStore
         documents=None,
         store=store,
         provisioner=provisioner,
-    ).execute(BuildInputDto(location=Path("range")))
+        templates=InMemoryTemplates(),
+    ).execute(BuildInputDto(template="ar"))
 
     assert provisioner.calls == []
     assert store.list() == []
     assert not boundary.presented.success
     assert boundary.presented.error == "bad network"
+
+
+def test_build_needs_a_template_from_the_catalog(store: InMemoryRangeStore) -> None:
+    boundary, provisioner = RecordingBoundary(), RecordingProvisioner()
+    repository = InMemoryRepository()
+
+    Build(
+        output_boundary=boundary,
+        repository=repository,
+        documents=None,
+        store=store,
+        provisioner=provisioner,
+        templates=InMemoryTemplates(),
+    ).execute(BuildInputDto(template="missing"))
+
+    assert repository.requests == []
+    assert provisioner.calls == []
+    assert store.list() == []
+    assert not boundary.presented.success
+    assert boundary.presented.error == "no template named missing"
 
 
 def test_build_fails_when_documents_cannot_be_copied(cyber_range: CyberRange, store: InMemoryRangeStore) -> None:

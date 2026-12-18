@@ -19,6 +19,7 @@ All bundled templates use the network `10.0.0.0/16`. The internet-facing segment
 | [`aws/ar_aws_splunk_windows`](../templates/aws/ar_aws_splunk_windows) | `splunk`, `win` (Windows Server 2022) | Splunk plus a Windows server with Sysmon and the Universal Forwarder. Guacamole on the Splunk server gives browser RDP to `win`. |
 | [`aws/ar_aws_splunk_windows_domain`](../templates/aws/ar_aws_splunk_windows_domain) | `splunk`, `win-dc`, `win` | Active Directory: `win-dc` is a domain controller and `win` joins the domain |
 | [`aws/ar_aws_dfir_lab_apache_active_mq`](../templates/aws/ar_aws_dfir_lab_apache_active_mq) | `splunk`, `dc`, `activemq`, `backup`, `kali` | Incident-response lab: a domain with an ActiveMQ 5.18.2 server vulnerable to CVE-2023-46604, a Veeam backup server, and Kali |
+| [`aws/ar_aws_dfir_lab_crushftp_inc`](../templates/aws/ar_aws_dfir_lab_crushftp_inc) | `splunk`, `dc`, `crushftp`, `fileserver`, `backup`, `workstation`, `kali` | Incident-response lab after the DFIR Report's CrushFTP and INC ransomware case: a domain with a CrushFTP 11 server, a file share of user documents, a Veeam backup server, a workstation with Chrome, and Kali. Vulnerable to CVE-2025-54309 only with an old CrushFTP build in `apps/CrushFTP11.zip` (see below). |
 | [`aws/ar_aws_dfir_lab_bengal_seo`](../templates/aws/ar_aws_dfir_lab_bengal_seo) | `splunk`, `win`, `matomo`, `kali`, and a `website` managed service | A static website on AWS Amplify, tracked by a public Matomo server, plus Windows and Kali. Shows [managed services and outputs](reference/managed-service.md). |
 
 ### Azure (region `westeurope`)
@@ -41,10 +42,12 @@ az vm image terms accept --publisher kali-linux --offer kali --plan kali-2026-2
 
 On Azure, the Windows admin account is `AzureAdmin`, because Azure does not allow `Administrator`. Use it for RDP and the domain logins.
 
+The CrushFTP lab installs the current CrushFTP 11 build unless `apps/CrushFTP11.zip` holds another. CrushFTP's site offers only the patched build, so to reproduce CVE-2025-54309, supply a build older than 11.3.4_23 yourself. CrushFTP stays on the private segment: Kali, inside the range, plays the internet attacker.
+
 The Cisco lab needs FMCv and FTDv images in your subscription. Upload them with [`upload azure`](images.md), then build with:
 
 ```bash
-attack-range build templates/azure/ar_azure_cisco_lab \
+attack-range build azure/ar_azure_cisco_lab \
   --set 'fmc-azure.spec.azure.imageId=<FMC image id>' \
   --set 'ftd-azure.spec.azure.imageId=<FTD image id>'
 ```
@@ -79,17 +82,22 @@ See [Ansible roles](ansible-roles.md) for each role's variables.
 
 ## Writing a template
 
-Start by copying a bundled template:
+Ranges are only built from templates, so save your own as a template first. Start by copying a bundled template into the templates folder of your home, `~/.attack_range/templates/` (or `$ATTACK_RANGE_HOME/templates/`):
 
 ```bash
-cp -r templates/aws/ar_aws_splunk_windows my_lab
-attack-range build my_lab
+cp -r templates/aws/ar_aws_splunk_windows ~/.attack_range/templates/my-lab
+attack-range build my-lab
 ```
+
+The folder name is the template name: 1 to 63 lowercase letters, digits, or hyphens. You can also save a template with **New template** in the web console or with `POST /templates`.
+
+> [!TIP]
+> An AI coding agent can write the template for you, from a description or a threat report. The repository ships the agent instructions, an Ansible Galaxy MCP server, and Ansible skills for it. See [AI-assisted template development](ai-assisted-templates.md).
 
 ### Folder layout
 
 ```text
-my_lab/
+my-lab/
 ├── ar.network.yaml                       # Network
 ├── ar.network-binding.aws.yaml           # NetworkBinding for AWS
 ├── ar.network-binding.azure.yaml         # NetworkBinding for Azure (optional)
@@ -106,7 +114,7 @@ my_lab/
 
 Attack Range reads every `*.yaml` and `*.yml` file in the folder. File names don't matter, but `<name>.<kind>.<provider>.yaml` keeps a template readable. You can also put all documents into one file, separated by `---`.
 
-Each server needs one `ServerBinding` for the provider you build on. Bindings for other providers are ignored, so one folder can target AWS, Azure, and GCP. Pass `--provider` when it does.
+Each server needs one `ServerBinding` for the provider you build on. A template you build from must bind exactly one provider, so keep one template per provider, as the bundled templates do.
 
 ### A minimal template
 

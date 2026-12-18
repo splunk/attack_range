@@ -5,7 +5,7 @@
 Run the CLI with `uv run attack-range` from a clone, or with `docker compose run --rm cli` from the `docker` folder. The examples below use the short form `attack-range`.
 
 ```text
-attack-range build PATH                       register a new range from a template and create it
+attack-range build TEMPLATE                   register a new range from a template and create it
 attack-range update add RANGE_ID PATH         merge new or changed documents and apply them
 attack-range update change RANGE_ID [PATH]    apply edits to documents already in the range
 attack-range update remove RANGE_ID FILES     remove config files and apply the result
@@ -27,11 +27,11 @@ attack-range upload delete IMAGE              delete an uploaded image
 ## build
 
 ```bash
-attack-range build templates/aws/ar_aws_splunk_windows
-attack-range build my_lab.yaml --name detection-test --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'
+attack-range build aws/ar_aws_splunk_windows
+attack-range build my-lab --name detection-test --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'
 ```
 
-Registers a new range under a fresh id, copies the template into the range folder, and creates it. `PATH` is a template folder or a single `.yaml` file that holds all documents.
+Registers a new range under a fresh id, copies the template into the range folder, and creates it. A new range is always built from a template, never from an arbitrary path. `TEMPLATE` is the name of a bundled template, as `provider/name` (or just `name` when it is unique), or of a template saved in `~/.attack_range/templates/<name>/`, either with the web console, `POST /templates`, or by copying a template folder there. See [Writing a template](templates.md#writing-a-template).
 
 On AWS, Azure, and GCP, the build stops in `wait_for_vpn` and prints a WireGuard client configuration. Import it into the WireGuard app, turn the tunnel on, and press Enter. The configuration is also written to `ranges/<id>/wireguard/client.conf`.
 
@@ -40,7 +40,6 @@ When the build finishes, the CLI prints the id and the private and public addres
 | Option | Meaning |
 |---|---|
 | `--name NAME` | Name stored for the range. Without it, the template's network name is used. Cloud resources keep the network name either way. 1 to 63 lowercase letters, digits, or hyphens. |
-| `--provider aws\|azure\|gcp` | Which bindings to use. Needed only when the template has bindings for more than one provider. |
 | `--set NAME.PATH=VALUE` | Replace a field before building. See [Replacing fields with --set](#replacing-fields-with---set). Repeatable. |
 | `--local-state` | Keep the Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage. Later commands on this range use the same choice. |
 

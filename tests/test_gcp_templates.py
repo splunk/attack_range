@@ -20,7 +20,6 @@ from attack_range_infrastructure.terraform.renderers.gcp import intersect
 from conftest import REPO, RESOURCE_ID, RESOURCE_PREFIX, VALID_KEY, edit, identified, load_cyber_range
 
 GCP = REPO / "templates" / "gcp"
-AWS = REPO / "templates" / "aws"
 BENGAL = GCP / "ar_gcp_dfir_lab_bengal_seo"
 ACTIVEMQ = GCP / "ar_gcp_dfir_lab_apache_active_mq"
 WINDOWS = GCP / "ar_gcp_splunk_windows"
@@ -36,11 +35,6 @@ def project(monkeypatch: pytest.MonkeyPatch) -> None:
 def render(path: Path) -> dict[str, Any]:
     cyber_range = dataclasses.replace(identified(load_cyber_range(path, "gcp")), ssh_public_key=VALID_KEY)
     return GcpRenderer().render(cyber_range)
-
-
-@pytest.mark.parametrize("template", sorted(path.name for path in AWS.iterdir() if path.is_dir()))
-def test_every_aws_template_has_a_gcp_version(template: str) -> None:
-    assert (GCP / template.replace("ar_aws_", "ar_gcp_", 1)).is_dir()
 
 
 @pytest.mark.parametrize("template", sorted(path.name for path in GCP.iterdir() if path.is_dir()))

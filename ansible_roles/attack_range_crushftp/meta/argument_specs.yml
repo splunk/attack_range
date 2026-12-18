@@ -1,0 +1,74 @@
+---
+argument_specs:
+  main:
+    short_description: Install CrushFTP 11 on Windows Server
+    description:
+      - Installs a Temurin 21 JRE and CrushFTP 11, creates an admin user, starts CrushFTP
+        at boot as SYSTEM, opens its ports, and forwards its log to Splunk.
+    options:
+      ar_crushftp_file:
+        type: str
+        default: CrushFTP11.zip
+        description: Name of the CrushFTP zip in the controller's apps/ folder.
+      ar_crushftp_path:
+        type: str
+        default: ""
+        description: Absolute path of the zip on the controller. Overrides ar_crushftp_file.
+      ar_crushftp_apps_folder:
+        type: str
+        description: Folder on the controller that holds ar_crushftp_file. Defaults to ATTACK_RANGE_APPS_DIR.
+      ar_crushftp_download_fallback:
+        type: bool
+        default: true
+        description: Download the current, patched build when the zip is not on the controller.
+      ar_crushftp_url:
+        type: str
+        default: https://www.crushftp.com/early11/CrushFTP11.zip
+        description: Download URL used by the fallback.
+      ar_crushftp_extract_dir:
+        type: str
+        default: C:\CrushFTP
+        description: Folder the zip extracts into.
+      ar_crushftp_admin_user:
+        type: str
+        default: crushadmin
+        description: CrushFTP admin user.
+      ar_crushftp_admin_password:
+        type: str
+        default: changeme123
+        description: Password of the admin user. Avoid special characters.
+      ar_crushftp_java_url:
+        type: str
+        description: Java 17+ MSI installer.
+      ar_crushftp_java_home:
+        type: str
+        default: C:\Program Files\Java\temurin21-jre
+        description: Java install directory.
+      ar_crushftp_task_name:
+        type: str
+        default: CrushFTP
+        description: Scheduled task that starts CrushFTP at boot.
+      ar_crushftp_max_heap:
+        type: str
+        default: 1024M
+        description: Java maximum heap size.
+      ar_crushftp_firewall_ports:
+        type: list
+        elements: dict
+        description: Ports to open in the Windows firewall, as name and port.
+      ar_crushftp_wait_port:
+        type: int
+        default: 8080
+        description: Port to wait on after starting CrushFTP.
+      ar_crushftp_download_dir:
+        type: str
+        default: C:\ProgramData\ansible\downloads
+        description: Download folder on the server.
+      ar_crushftp_splunk_monitor:
+        type: bool
+        default: true
+        description: Forward CrushFTP.log with the Universal Forwarder.
+      ar_crushftp_splunk_index:
+        type: str
+        default: win
+        description: Splunk index for the CrushFTP log.

@@ -20,7 +20,7 @@ from attack_range.application.references import reference_lookup, resolve_server
 from attack_range.domain.value_objects.references import UnresolvedReference, resolve
 from attack_range.application.images import ImageCatalogError, PublishedImage
 from attack_range.application.overrides import OverrideError, parse_field_override
-from attack_range.domain.entities.common import Provider, RangeNameError, checked_range_name
+from attack_range.domain.entities.common import RangeNameError, checked_range_name
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.entities.server import DEFAULT_PORTS, AnsibleStep, Service
 from attack_range.application.range_store import RangeNotFound
@@ -209,39 +209,28 @@ def get_template(name: str) -> dict[str, Any]:
     }
 
 
-def source_directory(location: str | None, template: str | None) -> Path:
-    """The template directory for a build, from a path or a stored name."""
-    if template is not None:
-        catalog = FileTemplateCatalog(AttackRangeHome().ensure())
-        try:
-            return catalog.directory(template)
-        except TemplateNotFound as error:
-            raise ApiError(str(error), 404) from error
-        except TemplateError as error:
-            raise ApiError(str(error), 400) from error
-    if location is None:
-        raise ApiError("Send either location or template.", 400)
-    return Path(location)
-
-
 def build(
-    location: Path,
-    provider: Provider | None,
+    template: str,
     local_state: bool,
     sets: list[str],
     name: str | None = None,
 ) -> tuple[dict[str, Any], int]:
-    """Register the range, then create its infrastructure without holding the request."""
+    """Register a range from a stored template, then create its infrastructure without holding the request."""
     try:
         chosen_name = checked_range_name(name)
     except RangeNameError as error:
         raise ApiError(str(error), 400) from error
     parsed = _sets(sets)
     session = CommandSession()
+    try:
+        session.container.templates().directory(template)
+    except TemplateNotFound as error:
+        raise ApiError(str(error), 404) from error
+    except TemplateError as error:
+        raise ApiError(str(error), 400) from error
     use_case = session.container.build_factory()
     requested = BuildInputDto(
-        location=location,
-        provider=provider,
+        template=template,
         local_state=local_state,
         user_name=session.user_name(),
         sets=parsed,
@@ -252,7 +241,7 @@ def build(
         return _provision(session)
     record = prepared.record
     log_path = _start_range_command(
-        session, record, "build", lambda: use_case.deploy(requested, prepared)
+        session, record, "build", lambda: use_case.deploy(prepared)
     )
     return _accepted(record, log_path)
 

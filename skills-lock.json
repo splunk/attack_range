@@ -1,0 +1,47 @@
+{
+  "skills": {
+    "ansible-zen": {
+      "commit": "28a9a580b19e208e4c1bbd6146aa60e8aafe8a9f",
+      "computedHash": "12ab2a5d8f2051c2299a9b9002905464259a0757ba3fb930204dfd6a6ba0f829",
+      "skillPath": "ansible-collection-standards/module/skills/ansible-zen/SKILL.md",
+      "source": "ansible-community/ai-forge",
+      "sourceType": "github"
+    },
+    "terraform-skill": {
+      "commit": "f5a195992d84c8fb075b0176d666967cd07d2081",
+      "computedHash": "fed45b5fbf7dd143f8d506f58e8ec7ab3896c6f8cc05ab45bea1a58f3c31e101",
+      "skillPath": "skills/terraform-skill/SKILL.md",
+      "source": "antonbabenko/terraform-skill",
+      "sourceType": "github"
+    },
+    "write-content": {
+      "commit": "28a9a580b19e208e4c1bbd6146aa60e8aafe8a9f",
+      "computedHash": "871b37cdf368c9d583a9c130af970bf2a727da7d27687f302d6af667a844dae9",
+      "skillPath": "ansible-content-development/module/skills/write-content/SKILL.md",
+      "source": "ansible-community/ai-forge",
+      "sourceType": "github"
+    },
+    "write-content-tests": {
+      "commit": "28a9a580b19e208e4c1bbd6146aa60e8aafe8a9f",
+      "computedHash": "01f985412bc9487ccf731f5f5066d1f50a443f2f0b343e7565e4d51a40fa2eb7",
+      "skillPath": "ansible-content-development/module/skills/write-content-tests/SKILL.md",
+      "source": "ansible-community/ai-forge",
+      "sourceType": "github"
+    },
+    "write-module": {
+      "commit": "28a9a580b19e208e4c1bbd6146aa60e8aafe8a9f",
+      "computedHash": "edb786fa2dc7926b816dfd10c4bf717ba3fc28b109cba725bca817da01a18c97",
+      "skillPath": "ansible-content-development/module/skills/write-module/SKILL.md",
+      "source": "ansible-community/ai-forge",
+      "sourceType": "github"
+    },
+    "write-module-tests": {
+      "commit": "28a9a580b19e208e4c1bbd6146aa60e8aafe8a9f",
+      "computedHash": "29a96244e5d857290c409b6950cf7405282ffd757fe5c823f9d38d5d541095cb",
+      "skillPath": "ansible-content-development/module/skills/write-module-tests/SKILL.md",
+      "source": "ansible-community/ai-forge",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

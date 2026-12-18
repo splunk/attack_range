@@ -41,6 +41,7 @@ v6 is a rewrite. If you used an earlier version, expect these differences:
 - [CLI reference](cli.md): every `attack-range` command and option
 - [REST API](api.md): authentication, long-running commands, and endpoints
 - [Templates](templates.md): the bundled templates and how to write your own
+- [AI-assisted template development](ai-assisted-templates.md): have Claude Code write a template, with the Ansible Galaxy MCP server and the Ansible skills
 - [Networking and the VPN](networking.md): network layout, WireGuard, the perimeter, and routes
 - [Sharing a range](sharing.md): give someone their own WireGuard configuration
 - [Provisioning](provisioning.md): Ansible steps, order, results, and outputs

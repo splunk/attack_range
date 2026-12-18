@@ -47,7 +47,8 @@ Prepares a Windows server for detection testing and sends its logs to Splunk:
 | `attack_range_windows_splunk_ip` | `10.2.20.1` | Splunk server the forwarder sends to. The templates set `10.0.2.10`. |
 | `attack_range_windows_uf_url` | Universal Forwarder 10.6.2.5 | Forwarder installer |
 | `attack_range_windows_password` | `changeme123!` | Administrator password. The templates set `$PASSWORD$`. |
-| `attack_range_windows_install_additional_tools` | `false` | Also install Chocolatey with Firefox, Git, Notepad++, 7-Zip, and Python |
+| `attack_range_windows_install_additional_tools` | `false` | Also install Chocolatey and the packages in `attack_range_windows_additional_tools` |
+| `attack_range_windows_additional_tools` | Firefox, Git, Notepad++, 7-Zip, Python | Chocolatey packages to install, such as `googlechrome` |
 
 ## attack_range_domain_controller
 
@@ -134,6 +135,39 @@ Installs Veeam Backup & Replication Community Edition (the ISO is about 13 GB) a
 | `ar_veeam_run_initial_backup` | `true` | Take one restore point at the end of provisioning |
 
 Collections: `ansible.windows`, `community.windows`, `veeamhub.veeam`.
+
+## attack_range_crushftp
+
+Source: [`ansible_roles/attack_range_crushftp`](../ansible_roles/attack_range_crushftp)
+
+Installs CrushFTP 11 on Windows Server with a Temurin 21 JRE, creates an admin user, and starts CrushFTP at boot from a scheduled task that runs as SYSTEM. The web interface is at `http://<server>:8080/`. The role installs the zip in the controller's `apps/` folder (`apps/CrushFTP11.zip`), or else downloads the current, patched build. Put a build older than 11.3.4_23 there to reproduce **CVE-2025-54309**, and use it only in an isolated lab. Run `attack_range_windows` first if you want `CrushFTP.log` forwarded to Splunk.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ar_crushftp_file` | `CrushFTP11.zip` | Zip in `apps/` |
+| `ar_crushftp_download_fallback` | `true` | Download the current build when the zip is missing |
+| `ar_crushftp_admin_user`, `ar_crushftp_admin_password` | `crushadmin`, `changeme123` | Admin login |
+| `ar_crushftp_firewall_ports` | 21, 443, 2222, 8080, 9090 | Ports opened in the Windows firewall |
+| `ar_crushftp_splunk_monitor` | `true` | Forward the CrushFTP log |
+| `ar_crushftp_splunk_index` | `win` | Splunk index for that log |
+
+Collections: `ansible.windows`, `community.windows`.
+
+## attack_range_file_server
+
+Source: [`ansible_roles/attack_range_file_server`](../ansible_roles/attack_range_file_server)
+
+Creates one folder per user under `C:\Shares\Users`, fills each user's `Documents` folder with files of random bytes and business-like names, and shares the folder over SMB as `Users`. The defaults make about 100 MB. Random bytes don't compress or deduplicate, so exfiltration tools such as restic or rclone move the full size.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ar_file_server_path` | `C:\Shares\Users` | Shared folder |
+| `ar_file_server_share_name` | `Users` | Share name |
+| `ar_file_server_users` | 8 sample names | User folders |
+| `ar_file_server_files_per_user` | `25` | Files per user |
+| `ar_file_server_file_size_kb` | `512` | Size of each file |
+
+Collections: `ansible.windows`.
 
 ## attack_range_matomo
 

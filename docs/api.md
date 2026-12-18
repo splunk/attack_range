@@ -63,9 +63,9 @@ curl -s -X POST localhost:8000/ranges/$ID/destroy -H "X-API-Key: $KEY"
 
 ## Paths and files in requests
 
-A `location` or `vhd` in a request is a path **on the machine that runs the API**. With Docker, that is a path inside the container, such as `/app/templates/aws/ar_aws_splunk_minimal`.
+A build always names a `template`: a bundled template as `provider/name`, or one you saved with `POST /templates`. A build with a `location` is refused with `422`, and an unknown template returns `404`.
 
-Instead of a path, a build can name a `template`: a bundled template as `provider/name`, or one you saved with `POST /templates`. `add` and `change` can send the files themselves in `documents`, a mapping from file name (`.yaml`, `.yml`, or `.json`) to its text.
+A `location` in `add` or `change`, and a `vhd` in an upload, is a path **on the machine that runs the API**. With Docker, that is a path inside the container, such as `/app/templates/aws/ar_aws_splunk_minimal`. `add` and `change` can also send the files themselves in `documents`, a mapping from file name (`.yaml`, `.yml`, or `.json`) to its text.
 
 ## Endpoints
 
@@ -73,7 +73,7 @@ Instead of a path, a build can name a `template`: a bundled template as `provide
 
 | Method | Path | Does |
 |---|---|---|
-| `POST` | `/ranges` | Build. Body: `location` or `template`, and optionally `provider`, `name`, `sets`, `local_state`. Returns `202`. |
+| `POST` | `/ranges` | Build from a template. Body: `template`, and optionally `name`, `sets`, `local_state`. Returns `202`. |
 | `GET` | `/ranges` | List ranges. `?all=true` includes destroyed ones. |
 | `GET` | `/ranges/{range_id}` | One range: network, servers, services, shares, provisioning results, files, history, and `wireguard_config` while waiting for the VPN. `404` once it is destroyed. |
 | `POST` | `/ranges/{range_id}/continue` | Continue a build after the tunnel is on |

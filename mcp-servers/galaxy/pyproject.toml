@@ -1,0 +1,26 @@
+[project]
+name = "galaxy-mcp"
+version = "0.1.0"
+description = "MCP server for exploring Ansible Galaxy collections, modules and roles"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.10",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+galaxy-mcp = "galaxy_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/galaxy_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

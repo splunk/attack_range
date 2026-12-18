@@ -1,0 +1,61 @@
+apiVersion: v0.1
+kind: Server
+metadata:
+  name: fileserver
+spec:
+  network: ar
+  # File Server A of the report: the restic exfiltration source, with users' folders on a share.
+  access:
+    username: Administrator
+    password: $PASSWORD$
+    winrm:
+      port: 5985
+      scheme: http
+      transport: basic
+      certValidation: ignore
+      timeoutSeconds: 1800
+  bootstrap:
+    userData: win.ps1
+  provisioning:
+    - type: ansible
+      role: attack_range_windows
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_windows
+      vars:
+        attack_range_windows_password: $PASSWORD$
+        attack_range_windows_splunk_ip: 10.0.2.10
+        attack_range_windows_uf_url: https://download.splunk.com/products/universalforwarder/releases/10.6.2.5/windows/splunkforwarder-10.6.2.5-b07ce3b48d58-windows-x64.msi
+    - type: ansible
+      role: attack_range_domain_join
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_domain_join
+      after:
+        - dc
+      collections:
+        - ansible.windows
+        - microsoft.ad
+      vars:
+        ar_domain_join_password: $PASSWORD$
+        ar_domain_join_domain_controller_ip: 10.0.2.11
+    - type: ansible
+      role: attack_range_file_server
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_file_server
+      collections:
+        - ansible.windows
+      vars:
+        ar_file_server_path: C:\Shares\Users
+        ar_file_server_share_name: Users
+  services:
+    - name: Remote Desktop
+      scheme: rdp
+      username: Administrator
+      password: $PASSWORD$
+
+  interfaces:
+    - name: eth0
+      segment: mgmt
+      address: 10.0.2.13

@@ -1,13 +1,11 @@
-import type { BuildBody, ProviderName } from "@/api/types";
+import type { BuildBody } from "@/api/types";
 import { perimeterSet, sameSources } from "@/lib/perimeter";
 
 const RANGE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export type SourceValues = {
-  mode: "template" | "location";
+  /** Name of the template to build. A range is only built from a template. */
   template: string;
-  location: string;
-  provider: "" | ProviderName;
   name: string;
   sets: string;
   /** Perimeter sources to build with. null keeps what the template says. */
@@ -18,10 +16,7 @@ export type SourceValues = {
 
 export function emptySource(): SourceValues {
   return {
-    mode: "template",
     template: "",
-    location: "",
-    provider: "",
     name: "",
     sets: "",
     perimeter: null,
@@ -30,10 +25,7 @@ export function emptySource(): SourceValues {
 }
 
 export function sourceProblem(values: SourceValues): string | null {
-  if (values.mode === "template" && !values.template) return "Choose a template.";
-  if (values.mode === "location" && !values.location.trim()) {
-    return "Enter a path on the machine running the API.";
-  }
+  if (!values.template) return "Choose a template.";
   if (values.templatePerimeter && values.perimeter?.length === 0) {
     return "Add at least one address to the perimeter, or allow anywhere.";
   }
@@ -59,12 +51,10 @@ export function toBuildBody(values: SourceValues, localState: boolean): BuildBod
     sets.push(perimeterSet(perimeter));
   }
   const body: BuildBody = {
+    template: values.template,
     sets,
     local_state: localState,
   };
-  if (values.mode === "template") body.template = values.template;
-  else body.location = values.location.trim();
-  if (values.provider) body.provider = values.provider;
   const name = values.name.trim().toLowerCase();
   if (name) body.name = name;
   return body;

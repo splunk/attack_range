@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "ansible-galaxy": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "mcp-servers/galaxy",
+        "galaxy-mcp"
+      ],
+      "env": {}
+    }
+  }
+}

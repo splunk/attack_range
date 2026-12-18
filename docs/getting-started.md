@@ -73,7 +73,7 @@ docker compose build                  # rebuild after pulling new code
 
 # The CLI, with the same image and folders as the API
 docker compose run --rm cli list
-docker compose run --rm cli build templates/aws/ar_aws_splunk_minimal
+docker compose run --rm cli build aws/ar_aws_splunk_minimal
 docker compose run --rm cli get <RANGE_ID>
 docker compose run --rm cli destroy <RANGE_ID>
 ```
@@ -121,7 +121,7 @@ git clone https://github.com/splunk/attack_range.git
 cd attack_range
 uv sync
 uv run attack-range init                                   # user name, password, API key
-uv run attack-range build templates/aws/ar_aws_splunk_windows
+uv run attack-range build aws/ar_aws_splunk_windows
 ```
 
 To run the API and web console without Docker:

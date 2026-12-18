@@ -1,9 +1,7 @@
 export type ProviderName = "aws" | "azure" | "gcp";
 
 export type BuildBody = {
-  location?: string;
-  template?: string;
-  provider?: ProviderName;
+  template: string;
   sets: string[];
   local_state: boolean;
   name?: string;

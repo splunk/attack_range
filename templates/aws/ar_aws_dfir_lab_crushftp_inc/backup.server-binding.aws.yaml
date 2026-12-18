@@ -1,0 +1,18 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: backup-aws
+spec:
+  server: backup
+  provider: aws
+  location: eu-west-2
+  realize:
+    server: instance
+    interface: network-interface
+  aws:
+    instanceType: t3.xlarge
+    ami_name_filter: Windows_Server-2022-English-Full-Base-*
+    ami_owner: 801119661308
+    rootVolume:
+      sizeGiB: 200
+      type: gp3

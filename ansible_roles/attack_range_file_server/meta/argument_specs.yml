@@ -1,0 +1,48 @@
+---
+argument_specs:
+  main:
+    short_description: Create an SMB share of user folders with sample documents
+    description:
+      - Creates one folder per user under ar_file_server_path, fills each with files of random
+        bytes, and shares the folder over SMB.
+    options:
+      ar_file_server_path:
+        type: str
+        default: C:\Shares\Users
+        description: Folder that holds the user folders.
+      ar_file_server_share_name:
+        type: str
+        default: Users
+        description: SMB share name.
+      ar_file_server_share_description:
+        type: str
+        default: User home folders
+        description: SMB share description.
+      ar_file_server_share_full:
+        type: str
+        default: Administrators
+        description: Comma-separated accounts with full access to the share.
+      ar_file_server_share_change:
+        type: str
+        default: Authenticated Users
+        description: Comma-separated accounts with change access to the share.
+      ar_file_server_users:
+        type: list
+        elements: str
+        description: Names of the user folders.
+      ar_file_server_files_per_user:
+        type: int
+        default: 25
+        description: Files in each user's Documents folder.
+      ar_file_server_file_size_kb:
+        type: int
+        default: 512
+        description: Size of each file in KiB.
+      ar_file_server_file_names:
+        type: list
+        elements: str
+        description: Base names the files cycle through.
+      ar_file_server_file_extensions:
+        type: list
+        elements: str
+        description: Extensions the files cycle through.

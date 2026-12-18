@@ -88,7 +88,6 @@ from api.service import (
     atomic_index,
     list_simulations,
     get_simulation,
-    source_directory,
     staged_chunk,
     staged_status,
     start_staged,
@@ -208,11 +207,11 @@ def _routes() -> APIBlueprint:
     def build_range(body: BuildBody):
         """Register a new range and start creating its infrastructure.
 
-        Pass either `template` or `location`. The response is returned when the range is `building`.
+        A range is always built from a template: a shipped one, or one saved with `POST /templates`.
+        The response is returned when the range is `building`.
         Poll `GET /ranges/{range_id}` for `wait_for_vpn`, `built`, or `build_failed`.
         """
-        location = source_directory(body.location, body.template)
-        return build(location, body.provider, body.local_state, body.sets, body.name)
+        return build(body.template, body.local_state, body.sets, body.name)
 
     @api.post("/ranges/<range_id>/continue", summary="Continue a build",
               tags=[_RANGES],

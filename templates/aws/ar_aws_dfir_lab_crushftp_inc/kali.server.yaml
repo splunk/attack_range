@@ -1,0 +1,19 @@
+apiVersion: v0.1
+kind: Server
+metadata:
+  name: kali
+spec:
+  network: ar
+  # Stands in for the internet attacker: it reaches CrushFTP on 10.0.2.12 (8080, 443, 9090).
+  # The Kali AMI ships its tools already; the server needs no provisioning steps.
+  access:
+    username: kali
+  services:
+    - name: Kali SSH
+      scheme: ssh
+      username: kali
+
+  interfaces:
+    - name: eth0
+      segment: mgmt
+      address: 10.0.2.16

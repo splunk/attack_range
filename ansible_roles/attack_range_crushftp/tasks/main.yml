@@ -1,0 +1,187 @@
+---
+
+- name: Create download directory
+  ansible.windows.win_file:
+    path: "{{ ar_crushftp_download_dir }}"
+    state: directory
+
+- name: Download Eclipse Temurin 21 JRE
+  ansible.windows.win_get_url:
+    url: "{{ ar_crushftp_java_url }}"
+    dest: '{{ ar_crushftp_download_dir }}\temurin21-jre.msi'
+    # The URL always points at the newest build. Keep the installer already on disk.
+    force: false
+  register: _crushftp_java_download
+  retries: 3
+  delay: 30
+  until: _crushftp_java_download is succeeded
+
+- name: Install Eclipse Temurin 21 JRE
+  ansible.windows.win_package:
+    path: '{{ ar_crushftp_download_dir }}\temurin21-jre.msi'
+    arguments: 'ADDLOCAL=FeatureMain,FeatureEnvironment,FeatureJavaHome INSTALLDIR="{{ ar_crushftp_java_home }}"'
+    creates_path: '{{ ar_crushftp_java_home }}\bin\java.exe'
+    state: present
+
+- name: Find the CrushFTP zip on the controller
+  ansible.builtin.set_fact:
+    _crushftp_local_zip: >-
+      {{ ar_crushftp_path
+         if ar_crushftp_path | length > 0
+         else (ar_crushftp_apps_folder ~ '/' ~ ar_crushftp_file) }}
+
+- name: Check the CrushFTP zip on the controller
+  ansible.builtin.stat:
+    path: "{{ _crushftp_local_zip }}"
+  delegate_to: localhost
+  register: _crushftp_local_stat
+  when: ar_crushftp_path | length > 0 or ar_crushftp_apps_folder | length > 0
+
+- name: Decide where the CrushFTP zip comes from
+  ansible.builtin.set_fact:
+    _crushftp_use_local: "{{ _crushftp_local_stat.stat.exists | default(false) }}"
+
+- name: Fail when the CrushFTP zip is missing
+  ansible.builtin.fail:
+    msg: >-
+      {{ _crushftp_local_zip }} was not found on the controller. Put a CrushFTP 11 zip
+      in the apps/ folder of the attack_range checkout, or set ar_crushftp_path.
+  when: not _crushftp_use_local and not ar_crushftp_download_fallback
+
+- name: Copy the CrushFTP zip from the controller
+  ansible.windows.win_copy:
+    src: "{{ _crushftp_local_zip }}"
+    dest: '{{ ar_crushftp_download_dir }}\CrushFTP.zip'
+  when: _crushftp_use_local
+
+- name: Download the current CrushFTP build
+  when: not _crushftp_use_local
+  block:
+    - name: Warn that the downloaded build is patched
+      ansible.builtin.debug:
+        msg: >-
+          {{ _crushftp_local_zip }} was not found on the controller. Downloading the current
+          CrushFTP 11 build, which is not vulnerable to CVE-2025-54309.
+
+    - name: Download CrushFTP
+      ansible.windows.win_get_url:
+        url: "{{ ar_crushftp_url }}"
+        dest: '{{ ar_crushftp_download_dir }}\CrushFTP.zip'
+        force: false
+      register: _crushftp_download
+      retries: 3
+      delay: 30
+      until: _crushftp_download is succeeded
+
+- name: Extract CrushFTP
+  community.windows.win_unzip:
+    src: '{{ ar_crushftp_download_dir }}\CrushFTP.zip'
+    dest: "{{ ar_crushftp_extract_dir }}"
+    creates: "{{ ar_crushftp_extract_dir }}"
+
+# The zip's top-level folder name is not documented, so look for the jar.
+- name: Find CrushFTP.jar
+  ansible.windows.win_find:
+    paths: "{{ ar_crushftp_extract_dir }}"
+    patterns: CrushFTP.jar
+    recurse: true
+    depth: 3
+  register: _crushftp_jar
+
+- name: Fail when CrushFTP.jar is missing
+  ansible.builtin.fail:
+    msg: "No CrushFTP.jar under {{ ar_crushftp_extract_dir }}. Is {{ ar_crushftp_file }} a CrushFTP zip?"
+  when: _crushftp_jar.matched == 0
+
+- name: Set the CrushFTP home
+  ansible.builtin.set_fact:
+    _crushftp_home: "{{ _crushftp_jar.files[0].path | ansible.builtin.win_dirname }}"
+
+# crushftp_init.sh starts the launcher jar in daemon mode; use it when the build ships one.
+- name: Check for the CrushFTP launcher jar
+  ansible.windows.win_stat:
+    path: '{{ _crushftp_home }}\plugins\lib\CrushFTPJarProxy.jar'
+  register: _crushftp_proxy_jar
+
+- name: Create the CrushFTP admin user
+  ansible.windows.win_powershell:
+    script: |
+      param($Java, $CrushHome, $User, $Password)
+      function Quote([string]$s) { '"' + ($s -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+      $arguments = "-jar CrushFTP.jar -a $(Quote $User) $(Quote $Password)"
+      $p = Start-Process -FilePath $Java -ArgumentList $arguments -WorkingDirectory $CrushHome -NoNewWindow -PassThru
+      if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'CrushFTP -a did not exit within 3 minutes' }
+      if (-not (Test-Path (Join-Path $CrushHome "users\MainUsers\$User"))) { throw "CrushFTP did not create the user $User" }
+    parameters:
+      Java: '{{ ar_crushftp_java_home }}\bin\java.exe'
+      CrushHome: "{{ _crushftp_home }}"
+      User: "{{ ar_crushftp_admin_user }}"
+      Password: "{{ ar_crushftp_admin_password }}"
+    creates: '{{ _crushftp_home }}\users\MainUsers\{{ ar_crushftp_admin_user }}'
+  no_log: true
+
+# Runs as SYSTEM, like CrushFTP's own Windows service, so jobs that run on login do too.
+- name: Start CrushFTP at boot
+  community.windows.win_scheduled_task:
+    name: "{{ ar_crushftp_task_name }}"
+    description: CrushFTP file transfer server
+    actions:
+      - path: '{{ ar_crushftp_java_home }}\bin\java.exe'
+        arguments: >-
+          -Xmx{{ ar_crushftp_max_heap }} -Ddir="{{ _crushftp_home }}\\" -jar
+          {{ 'plugins\lib\CrushFTPJarProxy.jar' if _crushftp_proxy_jar.stat.exists else 'CrushFTP.jar' }} -d
+        working_directory: "{{ _crushftp_home }}"
+    triggers:
+      - type: boot
+    username: SYSTEM
+    run_level: highest
+    execution_time_limit: PT0S
+    multiple_instances: 2
+    state: present
+    enabled: true
+
+- name: Start CrushFTP
+  ansible.windows.win_powershell:
+    script: |
+      param($Task)
+      $Ansible.Changed = $false
+      if ((Get-ScheduledTask -TaskName $Task).State -ne 'Running') {
+        Start-ScheduledTask -TaskName $Task
+        $Ansible.Changed = $true
+      }
+    parameters:
+      Task: "{{ ar_crushftp_task_name }}"
+
+- name: Allow CrushFTP through the Windows firewall
+  community.windows.win_firewall_rule:
+    name: "CrushFTP {{ item.name }}"
+    localport: "{{ item.port }}"
+    action: allow
+    direction: in
+    protocol: tcp
+    profiles:
+      - domain
+      - private
+      - public
+    state: present
+    enabled: true
+  loop: "{{ ar_crushftp_firewall_ports }}"
+
+- name: Wait for the CrushFTP web interface
+  ansible.windows.win_wait_for:
+    port: "{{ ar_crushftp_wait_port }}"
+    timeout: 300
+
+- name: Forward CrushFTP logs to Splunk
+  when: ar_crushftp_splunk_monitor
+  block:
+    - name: Create inputs app directory
+      ansible.windows.win_file:
+        path: 'C:\Program Files\SplunkUniversalForwarder\etc\apps\crushftp_inputs_app\local'
+        state: directory
+
+    - name: Copy inputs.conf
+      ansible.windows.win_template:
+        src: inputs.conf.j2
+        dest: 'C:\Program Files\SplunkUniversalForwarder\etc\apps\crushftp_inputs_app\local\inputs.conf'
+      notify: Restart the Splunk Universal Forwarder

@@ -23,7 +23,7 @@ There are six kinds. Four describe *what* the lab is, the same on every provider
 | [`Server`](reference/server.md) | [`ServerBinding`](reference/server-binding.md) | One machine: login, network interfaces, bootstrap script, provisioning steps, and the services the web console links to. The binding picks instance size, image, and disk. |
 | [`ManagedService`](reference/managed-service.md) | [`ManagedServiceBinding`](reference/managed-service-binding.md) | A resource that is not a machine, such as a static website. The binding picks the cloud offering, such as AWS Amplify. |
 
-Because the provider details live only in the bindings, one template folder can hold bindings for several providers side by side. A build uses the bindings of one provider. `--provider` picks it when the template has more than one.
+Because the provider details live only in the bindings, the same documents can be bound to several providers. A range is always built from a template, and a template binds exactly one provider, so the bundled templates come as one folder per provider.
 
 Before anything runs, Attack Range validates the documents. Every reference must exist, addresses must lie inside their segment, every server needs a binding for the chosen provider, and all bindings must use the same location.
 

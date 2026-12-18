@@ -28,7 +28,7 @@ azure:
 Or pass it at build time, without editing the template:
 
 ```bash
-attack-range build templates/azure/ar_azure_cisco_lab \
+attack-range build azure/ar_azure_cisco_lab \
   --set 'fmc-azure.spec.azure.imageId=<image id>'
 ```
 

@@ -494,7 +494,7 @@ def _until(client: FlaskClient, range_id: str, state: str) -> dict:
 def test_build_rejects_a_bad_name(client: FlaskClient) -> None:
     response = client.post(
         "/ranges",
-        json={"location": "/tmp/does-not-exist", "name": "Bad Name"},
+        json={"template": "aws/ar_aws_splunk_minimal", "name": "Bad Name"},
         headers=_key(),
     )
 
@@ -503,18 +503,28 @@ def test_build_rejects_a_bad_name(client: FlaskClient) -> None:
 
 
 def test_build_reports_a_missing_template(client: FlaskClient) -> None:
-    response = client.post("/ranges", json={"location": "/tmp/does-not-exist", "sets": ["not-an-override"]}, headers=_key())
+    response = client.post(
+        "/ranges", json={"template": "aws/ar_aws_splunk_minimal", "sets": ["not-an-override"]}, headers=_key()
+    )
 
     assert response.status_code == 400
     assert "NAME.PATH=VALUE" in response.get_json()["error"]
 
-    response = client.post("/ranges", json={"location": "/tmp/does-not-exist"}, headers=_key())
+    response = client.post("/ranges", json={"template": "missing"}, headers=_key())
 
-    assert response.status_code == 400
-    body = response.get_json()
-    assert body["success"] is False
-    assert body["action"] == "build"
-    assert "neither a file nor a directory" in body["error"]
+    assert response.status_code == 404
+    assert "no template named missing" in response.get_json()["error"]
+
+
+def test_build_refuses_a_path(client: FlaskClient, home_root: Path) -> None:
+    template = Path(__file__).resolve().parents[1] / "templates" / "aws" / "ar_aws_splunk_minimal"
+
+    for body in ({"location": str(template)}, {"location": str(template), "template": "aws/ar_aws_splunk_minimal"}):
+        response = client.post("/ranges", json=body, headers=_key())
+        assert response.status_code == 422
+        assert "template only" in json.dumps(response.get_json())
+
+    assert not (home_root / "ranges").exists() or not any((home_root / "ranges").iterdir())
 
 
 def test_init_replaces_the_key_and_refuses_a_built_range(client: FlaskClient, home_root: Path) -> None:

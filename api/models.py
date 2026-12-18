@@ -5,8 +5,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-ProviderName = Literal["aws", "azure", "gcp"]
-
 
 class ErrorResponse(BaseModel):
     """A command that did not run, or a request the API refused."""
@@ -15,15 +13,11 @@ class ErrorResponse(BaseModel):
 
 
 class BuildBody(BaseModel):
-    """What `attack-range build` accepts."""
+    """What `attack-range build` accepts. New ranges are only built from templates."""
 
-    location: str | None = Field(
-        None, description="Path to a template .yaml file, or a directory of them, on this machine"
-    )
-    template: str | None = Field(None, description="Name of a template stored by POST /templates")
-    provider: ProviderName | None = Field(
-        None,
-        description="Provider whose bindings to use. Required when the documents bind more than one",
+    template: str = Field(
+        description="Name of a template: a shipped one such as aws/ar_aws_splunk_minimal, "
+        "or one stored by POST /templates"
     )
     sets: list[str] = Field(
         default_factory=list,
@@ -39,11 +33,12 @@ class BuildBody(BaseModel):
         "Cloud resources keep the network name",
     )
 
-    @model_validator(mode="after")
-    def _one_source(self) -> "BuildBody":
-        if (self.location is None) == (self.template is None):
-            raise ValueError("Send either location or template.")
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def _template_only(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "location" in data:
+            raise ValueError("A range is built from a template only. Send template instead of location.")
+        return data
 
 
 _DOCUMENTS_DESCRIPTION = (

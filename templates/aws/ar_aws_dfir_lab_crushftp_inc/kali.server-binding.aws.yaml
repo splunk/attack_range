@@ -1,0 +1,19 @@
+apiVersion: v0.1
+kind: ServerBinding
+metadata:
+  name: kali-aws
+spec:
+  server: kali
+  provider: aws
+  location: eu-west-2
+  realize:
+    server: instance
+    interface: network-interface
+  aws:
+    instanceType: t3.large
+    # Official Kali image from the AWS Marketplace. Subscribe to "Kali Linux" in the account once.
+    ami_name_filter: debian-kali-last-snapshot-amd64-*
+    ami_owner: "679593333241"
+    rootVolume:
+      sizeGiB: 40
+      type: gp3

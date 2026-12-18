@@ -1,0 +1,44 @@
+---
+
+- name: Create the share folder
+  ansible.windows.win_file:
+    path: "{{ ar_file_server_path }}"
+    state: directory
+
+- name: Create the user folders and their documents
+  ansible.windows.win_powershell:
+    script: |
+      param($Root, [string[]]$Users, [int]$Count, [int]$SizeKb, [string[]]$Names, [string[]]$Extensions)
+      $Ansible.Changed = $false
+      $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+      $buffer = New-Object byte[] ($SizeKb * 1024)
+      foreach ($user in $Users) {
+        $folder = Join-Path $Root "$user\Documents"
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        for ($i = 1; $i -le $Count; $i++) {
+          $name = $Names[($i - 1) % $Names.Count]
+          $extension = $Extensions[($i - 1) % $Extensions.Count]
+          $file = Join-Path $folder ('{0}_{1:D3}.{2}' -f $name, $i, $extension)
+          if (-not (Test-Path $file)) {
+            $rng.GetBytes($buffer)
+            [System.IO.File]::WriteAllBytes($file, $buffer)
+            $Ansible.Changed = $true
+          }
+        }
+      }
+    parameters:
+      Root: "{{ ar_file_server_path }}"
+      Users: "{{ ar_file_server_users }}"
+      Count: "{{ ar_file_server_files_per_user }}"
+      SizeKb: "{{ ar_file_server_file_size_kb }}"
+      Names: "{{ ar_file_server_file_names }}"
+      Extensions: "{{ ar_file_server_file_extensions }}"
+
+- name: Share the folder
+  ansible.windows.win_share:
+    name: "{{ ar_file_server_share_name }}"
+    description: "{{ ar_file_server_share_description }}"
+    path: "{{ ar_file_server_path }}"
+    full: "{{ ar_file_server_share_full }}"
+    change: "{{ ar_file_server_share_change }}"
+    list: true

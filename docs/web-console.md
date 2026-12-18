@@ -25,7 +25,7 @@ The build form asks for:
 
 | Field | Meaning |
 |---|---|
-| Source | A template, or a path to a template folder on the machine that runs the API |
+| Template | A bundled template or one saved on the Templates page. Ranges are only built from templates. |
 | Provider | Needed only when the template has bindings for more than one provider |
 | Range name | Optional. Defaults to the template's network name. |
 | Who can reach the lab | The [perimeter](networking.md#the-perimeter): addresses that may connect to the internet-facing segment |

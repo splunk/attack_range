@@ -62,7 +62,7 @@ docker compose build                  # rebuild after pulling new code (template
 
 # The CLI, with the same image and folders as the API
 docker compose run --rm cli list
-docker compose run --rm cli build templates/aws/ar_aws_splunk_minimal
+docker compose run --rm cli build aws/ar_aws_splunk_minimal
 docker compose run --rm cli get <RANGE_ID>
 docker compose run --rm cli destroy <RANGE_ID>
 ```
@@ -103,7 +103,7 @@ uv sync
 **Run**
 
 ```bash
-uv run attack-range build tmp/ar_template     # register a new range, create it, and print its id
+uv run attack-range build aws/ar_aws_splunk_minimal  # register a new range from a template, create it, and print its id
 uv run attack-range update add <RANGE_ID> PATH       # merge changed or new documents and apply them
 uv run attack-range update change <RANGE_ID> PATH    # apply a modified file or folder already in the range
 uv run attack-range update change <RANGE_ID> --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'  # change a field in place
@@ -131,7 +131,6 @@ uv run attack-range upload delete IMAGE           # delete an uploaded image and
 | Option | Command | Meaning |
 |--------|---------|---------|
 | `--name NAME` | `build` | Name stored for this range. Optional. Without it, the template network name is used. |
-| `--provider aws\|azure\|gcp` | `build` | Which bindings to use. Needed only when the template binds the network to more than one provider, like [`tmp`](tmp). |
 | `--set NAME.PATH=VALUE` | `build`, `update add`, `update change` | Replace a field. Repeat the option for several fields. `NAME` is the document name, or `*` for every document of this provider that has the field. `VALUE` is YAML. |
 | `--local-state` | `build` | Keep the Terraform state in the range folder instead of S3, Azure Blob Storage, or Cloud Storage. `destroy` uses the same choice. |
 | `--terraform BIN` | `update`, `destroy` | Terraform binary to run. Default: `terraform`. `build` always runs `terraform` from `PATH`. |
@@ -316,6 +315,23 @@ spec:
 Keys are 1 to 128 characters and values at most 256. Keys must not start with `aws:`, `azure`, or `goog`, must not contain `< > % & \ ? /`, and must not be `Name` or `attack-range`, which Attack Range sets itself.
 
 The documents are validated before anything runs: every reference must exist, addresses must lie inside their segment, every server needs a binding for the chosen provider, and all bindings must use the same location.
+
+## AI-assisted template development
+
+An AI coding agent can write a template for you. Describe the lab, or point the agent at a threat report, and it writes the documents, reuses bundled roles or finds roles on Ansible Galaxy, writes new roles when nothing fits, and validates the template offline. Start [Claude Code](https://claude.com/claude-code) in the checkout and ask, for example:
+
+```text
+Build a new cyber range in AWS for the following report that it contains the same
+infrastructure and software mentioned in this report: <report URL>
+```
+
+The repository ships what the agent needs:
+
+- [`CLAUDE.md`](CLAUDE.md): the workflow, the configuration language, and the rules for templates and roles
+- an Ansible Galaxy MCP server in [`mcp-servers/galaxy`](mcp-servers/galaxy/README.md), registered in [`.mcp.json`](.mcp.json)
+- Ansible skills to write and review roles, pinned in [`skills-lock.json`](skills-lock.json). Install them once with `npx skills install -a claude-code`, as described in [Install the skills](docs/ai-assisted-templates.md#install-the-skills).
+
+Review the result before you build: push new roles to the branch the template clones from, check what faces the internet, and read the agent's list of what it couldn't verify. [`aws/ar_aws_dfir_lab_crushftp_inc`](templates/aws/ar_aws_dfir_lab_crushftp_inc) was built this way from a DFIR Report case. See [docs/ai-assisted-templates.md](docs/ai-assisted-templates.md).
 
 ---
 

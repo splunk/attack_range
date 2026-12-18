@@ -84,7 +84,7 @@ The bundled templates set the perimeter to `0.0.0.0/0`. To restrict it to your o
 
 ```bash
 # when building
-attack-range build templates/aws/ar_aws_splunk_windows \
+attack-range build aws/ar_aws_splunk_windows \
   --set 'ar.spec.perimeter={sources: [198.51.100.4/32]}'
 
 # on a range that already runs

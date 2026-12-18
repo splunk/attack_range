@@ -1,0 +1,18 @@
+---
+dependencies: []
+
+galaxy_info:
+  role_name: ar_crushftp
+  author: P4T12ICK
+  description: An Ansible Role that installs the CrushFTP 11 file transfer server on Windows.
+  company: Splunk
+  license: GPLv3
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Windows
+  galaxy_tags:
+    - windows
+
+collections:
+  - ansible.windows
+  - community.windows

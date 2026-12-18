@@ -1,0 +1,7 @@
+# CrushFTP writes CrushFTP.log in its install folder and rolls it over with unique names.
+[monitor://{{ _crushftp_home }}]
+disabled = false
+recursive = false
+whitelist = CrushFTP[^\\]*\.log$
+index = {{ ar_crushftp_splunk_index }}
+sourcetype = crushftp

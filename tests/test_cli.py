@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -45,8 +47,16 @@ def run_cli(argv: list[str]) -> int:
     return raised.value.code
 
 
+def save_template(location: Path) -> str:
+    """Save the documents at `location` as a template in the test home and return its name."""
+    templates = Path(os.environ["ATTACK_RANGE_HOME"]) / "templates"
+    name = f"t{len(list(templates.glob('*'))) if templates.is_dir() else 0}"
+    shutil.copytree(location, templates / name)
+    return name
+
+
 def build_range(location: Path, capsys: pytest.CaptureFixture[str], *args: str) -> UUID:
-    assert run_cli(["build", str(location), "--local-state", *args]) == 0
+    assert run_cli(["build", save_template(location), "--local-state", *args]) == 0
     out = capsys.readouterr().out
     match = re.search(r"id\s+([0-9a-f-]{36})", out)
     assert match, out
@@ -138,7 +148,7 @@ def test_destroyed_ranges_are_deleted(
 def test_update_reports_a_modified_parameter(
     lab_dir: Path, tmp_path: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    range_id = build_range(lab_dir, capsys, "--provider", "aws")
+    range_id = build_range(lab_dir, capsys)
     overlay = tmp_path / "overlay"
     overlay.mkdir()
     text = (lab_dir / "lab.server-binding.aws.yaml").read_text().replace("t3.micro", "t3.large")
@@ -156,7 +166,7 @@ def test_update_reports_a_modified_parameter(
 def test_update_add_applies_region_and_perimeter_overrides(
     home_root: Path, lab_dir: Path, tmp_path: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    range_id = build_range(lab_dir, capsys, "--provider", "aws")
+    range_id = build_range(lab_dir, capsys)
     overlay = tmp_path / "overlay"
     overlay.mkdir()
     text = (lab_dir / "lab.server-binding.aws.yaml").read_text().replace("eu-central-1", "eu-west-2")
@@ -187,7 +197,7 @@ def test_update_add_applies_region_and_perimeter_overrides(
 def test_update_add_rejects_a_perimeter_inside_the_address_space(
     home_root: Path, lab_dir: Path, tmp_path: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    range_id = build_range(lab_dir, capsys, "--provider", "aws")
+    range_id = build_range(lab_dir, capsys)
     overlay = tmp_path / "overlay"
     overlay.mkdir()
     (overlay / "lab.server-binding.aws.yaml").write_text((lab_dir / "lab.server-binding.aws.yaml").read_text())
@@ -209,7 +219,7 @@ def test_update_add_rejects_a_perimeter_inside_the_address_space(
 def test_update_remove_rejects_a_binding_without_its_server(
     lab_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    range_id = build_range(lab_dir, capsys, "--provider", "aws")
+    range_id = build_range(lab_dir, capsys)
     terraform_calls.clear()
 
     assert run_cli(["update", "remove", str(range_id), "lab.server-binding.aws.yaml"]) == 1
@@ -219,7 +229,7 @@ def test_update_remove_rejects_a_binding_without_its_server(
 
 
 def test_get_prints_one_range(lab_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]) -> None:
-    range_id = build_range(lab_dir, capsys, "--provider", "aws")
+    range_id = build_range(lab_dir, capsys)
 
     assert run_cli(["get", str(range_id)]) == 0
 
@@ -240,7 +250,7 @@ def test_get_unknown_range(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_build_prints_servers(ar_template_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run_cli(["build", str(ar_template_dir), "--local-state"]) == 0
+    assert run_cli(["build", save_template(ar_template_dir), "--local-state"]) == 0
 
     assert [call[0] for call in terraform_calls] == ["init", "apply", "output"]
     out = capsys.readouterr().out
@@ -401,7 +411,7 @@ def test_build_rejects_a_bad_name(terraform_calls, capsys: pytest.CaptureFixture
 
 
 def test_invalid_template_fails(lab_dir: Path, terraform_calls, capsys: pytest.CaptureFixture[str]) -> None:
-    code = run_cli(["build", str(lab_dir)])
+    code = run_cli(["build", save_template(lab_dir)])
 
     assert code == 1
     assert terraform_calls == []

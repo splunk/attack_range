@@ -206,10 +206,8 @@ def test_cli_build_and_destroy_write_range_logs(
 
     monkeypatch.setattr(TerraformProvisioner, "_run", run)
     monkeypatch.setattr(AnsibleGuestProvisioner, "provision_servers", lambda self, cyber_range, addresses: None)
-    template = Path(__file__).resolve().parents[1] / "templates" / "aws" / "ar_aws_splunk_minimal"
-
     with pytest.raises(SystemExit) as built:
-        main(["build", str(template), "--local-state"])
+        main(["build", "aws/ar_aws_splunk_minimal", "--local-state"])
     assert built.value.code == 0
     (range_dir,) = (home_root / "ranges").iterdir()
     (log_file,) = (range_dir / "logs").glob("*-build.log")

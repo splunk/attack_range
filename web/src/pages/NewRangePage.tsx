@@ -1,8 +1,6 @@
 import {
   ChevronDown,
-  FolderOpen,
   HardDrive,
-  LayoutTemplate,
   Loader2,
   Network,
   Rocket,
@@ -17,10 +15,10 @@ import { buildRange, getTemplate, listTemplates } from "@/api/client";
 import type { ProvisionResult, TemplateSummary } from "@/api/types";
 import { PerimeterEditor } from "@/components/perimeter/PerimeterEditor";
 import { ProvisionResultView } from "@/components/ranges/ProvisionResultView";
-import { ProviderBadge, TemplatePicker, providerLabel, templateTitle } from "@/components/ranges/TemplatePicker";
+import { ProviderBadge, TemplatePicker, templateTitle } from "@/components/ranges/TemplatePicker";
 import { emptySource, nameProblem, sourceProblem, toBuildBody, type SourceValues } from "@/components/ranges/source";
 import { Button } from "@/components/ui/Button";
-import { Field, SelectInput, TextArea, TextInput } from "@/components/ui/Field";
+import { Field, TextArea, TextInput } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 import { EmptyState } from "@/components/ui/StateMessage";
@@ -53,7 +51,7 @@ export function NewRangePage() {
   }
 
   // Read the chosen template: its perimeter seeds the editor, the rest feeds the summary.
-  const template = values.mode === "template" ? values.template : "";
+  const template = values.template;
   useEffect(() => {
     setModel(null);
     if (!template) {
@@ -106,9 +104,9 @@ export function NewRangePage() {
 
   const list = templates.data?.templates ?? [];
   const selected = list.find((item) => item.name === values.template) ?? null;
-  const templateKnown = values.mode === "template" && values.templatePerimeter !== null;
+  const templateKnown = values.templatePerimeter !== null;
   const nameIssue = nameProblem(values.name);
-  const ready = values.mode === "template" ? Boolean(values.template) : Boolean(values.location.trim());
+  const ready = Boolean(values.template);
 
   return (
     <Page
@@ -126,67 +124,32 @@ export function NewRangePage() {
 
           <Step
             number={1}
-            title="Choose a source"
-            description="A stored template, or template files on the machine running the API."
+            title="Choose a template"
+            description="A shipped template, or one saved on the Templates page. Ranges are always built from a template."
             done={ready}
-            aside={
-              <Segmented
-                value={values.mode}
-                onChange={(mode) => patch({ mode })}
-                options={[
-                  { value: "template", label: "Template", icon: <LayoutTemplate className="h-3.5 w-3.5" /> },
-                  { value: "location", label: "Path", icon: <FolderOpen className="h-3.5 w-3.5" /> },
-                ]}
-              />
-            }
           >
-            {values.mode === "template" ? (
-              templates.error ? (
-                <Notice title="Templates are unavailable" tone="error">
-                  <p>{templates.error}</p>
-                  <Button className="mt-3" variant="secondary" onClick={templates.reload}>
-                    Retry
-                  </Button>
-                </Notice>
-              ) : templates.loading && !templates.data ? (
-                <TemplateSkeleton />
-              ) : list.length === 0 ? (
-                <EmptyState
-                  title="No templates yet"
-                  action={
-                    <Link to="/templates/new">
-                      <Button variant="secondary">Save a template</Button>
-                    </Link>
-                  }
-                >
-                  Save one, or build from a path instead.
-                </EmptyState>
-              ) : (
-                <TemplatePicker templates={list} value={values.template} onChange={(name) => patch({ template: name })} />
-              )
+            {templates.error ? (
+              <Notice title="Templates are unavailable" tone="error">
+                <p>{templates.error}</p>
+                <Button className="mt-3" variant="secondary" onClick={templates.reload}>
+                  Retry
+                </Button>
+              </Notice>
+            ) : templates.loading && !templates.data ? (
+              <TemplateSkeleton />
+            ) : list.length === 0 ? (
+              <EmptyState
+                title="No templates yet"
+                action={
+                  <Link to="/templates/new">
+                    <Button variant="secondary">Save a template</Button>
+                  </Link>
+                }
+              >
+                Save a template to build a range from it.
+              </EmptyState>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
-                <Field label="Path" hint="A template .yaml file, or a directory of them.">
-                  <TextInput
-                    value={values.location}
-                    onChange={(event) => patch({ location: event.target.value })}
-                    placeholder="/path/to/template"
-                    spellCheck={false}
-                    className="font-mono"
-                  />
-                </Field>
-                <Field label="Provider" hint="Needed when the files bind several.">
-                  <SelectInput
-                    value={values.provider}
-                    onChange={(event) => patch({ provider: event.target.value as SourceValues["provider"] })}
-                  >
-                    <option value="">Only one in files</option>
-                    <option value="aws">AWS</option>
-                    <option value="azure">Azure</option>
-                    <option value="gcp">GCP</option>
-                  </SelectInput>
-                </Field>
-              </div>
+              <TemplatePicker templates={list} value={values.template} onChange={(name) => patch({ template: name })} />
             )}
           </Step>
 
@@ -218,7 +181,7 @@ export function NewRangePage() {
             description={
               templateKnown
                 ? "Perimeter from the template: outside addresses allowed into the internet-exposed segments and the WireGuard gateway."
-                : values.mode === "template" && values.template
+                : values.template
                   ? "This template sets no perimeter. Add addresses to restrict access, or leave it empty to keep the template as it is."
                   : "Outside addresses allowed into the internet-exposed segments and the WireGuard gateway. Leave empty to keep the template perimeter."
             }
@@ -324,30 +287,19 @@ function Summary({
           <h2 className="text-sm font-medium text-ink">Summary</h2>
         </header>
         <dl className="flex flex-col gap-3 px-4 py-4 text-sm">
-          <Row label="Source">
-            {values.mode === "template" ? (
-              selected ? (
-                <span className="flex min-w-0 items-center justify-end gap-1.5">
-                  <span className="truncate">{templateTitle(selected)}</span>
-                  <ProviderBadge provider={selected.provider} />
-                </span>
-              ) : (
-                <span className="text-muted">No template selected</span>
-              )
-            ) : values.location.trim() ? (
-              <span className="truncate font-mono text-xs" title={values.location}>
-                {values.location.trim()}
+          <Row label="Template">
+            {selected ? (
+              <span className="flex min-w-0 items-center justify-end gap-1.5">
+                <span className="truncate">{templateTitle(selected)}</span>
+                <ProviderBadge provider={selected.provider} />
               </span>
             ) : (
-              <span className="text-muted">No path</span>
+              <span className="text-muted">No template selected</span>
             )}
           </Row>
           <Row label="Name">
             <span className="truncate font-mono text-xs">{name}</span>
           </Row>
-          {values.mode === "location" ? (
-            <Row label="Provider">{values.provider ? providerLabel(values.provider) : "From files"}</Row>
-          ) : null}
           {model?.locations.length ? <Row label="Region">{model.locations.join(", ")}</Row> : null}
           <Row label="Perimeter">
             {perimeter === null ? (
@@ -368,7 +320,7 @@ function Summary({
           {sets > 0 ? <Row label="Replacements">{sets}</Row> : null}
         </dl>
 
-        {values.mode === "template" && (modelLoading || model) ? (
+        {modelLoading || model ? (
           <div className="border-t border-line px-4 py-4">
             {modelLoading && !model ? (
               <p className="flex items-center gap-2 text-xs text-muted">
@@ -434,14 +386,12 @@ function Step({
   title,
   description,
   done,
-  aside,
   children,
 }: {
   number: number;
   title: string;
   description: string;
   done: boolean;
-  aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -461,41 +411,9 @@ function Step({
             <p className="mt-0.5 text-xs leading-5 text-muted">{description}</p>
           </div>
         </div>
-        {aside}
       </header>
       <div className="p-4">{children}</div>
     </section>
-  );
-}
-
-function Segmented<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (value: T) => void;
-  options: { value: T; label: string; icon?: ReactNode }[];
-}) {
-  return (
-    <div role="radiogroup" className="flex gap-1 rounded-md border border-line bg-canvas p-0.5">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            "inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium",
-            value === option.value ? "bg-white/10 text-ink" : "text-muted hover:text-ink",
-          )}
-        >
-          {option.icon}
-          {option.label}
-        </button>
-      ))}
-    </div>
   );
 }
 

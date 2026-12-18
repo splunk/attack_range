@@ -27,6 +27,7 @@ from attack_range_infrastructure.storage import (
     FileCyberRangeRepository,
     FileImageCatalog,
     FileRangeDocuments,
+    FileTemplateCatalog,
     YamlRangeStore,
 )
 from attack_range_infrastructure.terraform import TerraformProvisioner
@@ -58,6 +59,7 @@ class Container(containers.DeclarativeContainer):
     repository = providers.Factory(FileCyberRangeRepository, home=home)
     range_store = providers.Singleton(YamlRangeStore, home=home)
     range_documents = providers.Factory(FileRangeDocuments, home=home, repository=repository)
+    templates = providers.Factory(FileTemplateCatalog, home=home)
     console_log = providers.Singleton(CliProvisionLog)
     log = providers.Singleton(FileLog, inner=console_log)
     provisioner = providers.Factory(
@@ -80,6 +82,7 @@ class Container(containers.DeclarativeContainer):
         documents=range_documents,
         store=range_store,
         provisioner=provisioner,
+        templates=templates,
         guests=guests,
         operator=operator,
         services=services,

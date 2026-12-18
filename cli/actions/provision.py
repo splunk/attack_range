@@ -4,7 +4,6 @@ from typing import Callable, Optional
 from uuid import UUID
 
 from attack_range.application.range_store import RangeNotFound
-from attack_range.domain.entities.common import Provider
 from attack_range.application.overrides import DeployOverrides
 from attack_range.use_cases.build import BuildInputDto
 from attack_range.use_cases.destroy import DestroyInputDto
@@ -19,18 +18,16 @@ from cli.container import Container
 
 
 def build_action(
-    location: Path,
-    provider: Optional[Provider],
+    template: str,
     local_state: bool,
     overrides: DeployOverrides = DeployOverrides(),
     name: Optional[str] = None,
 ) -> int:
-    """Register the template at `location` as a new range, build it, and return the exit code."""
+    """Register the template called `template` as a new range, build it, and return the exit code."""
     container = _container("terraform")
     use_case = container.build_factory()
     requested = BuildInputDto(
-        location=location,
-        provider=provider,
+        template=template,
         local_state=local_state,
         user_name=_user_name(container),
         sets=overrides.sets,
@@ -38,7 +35,7 @@ def build_action(
     )
     prepared = use_case.prepare(requested)
     if prepared is not None:
-        run_range_command(container, prepared.record, "build", lambda: use_case.deploy(requested, prepared))
+        run_range_command(container, prepared.record, "build", lambda: use_case.deploy(prepared))
     return _exit_code(container)
 
 

@@ -10,6 +10,8 @@ attack_range_windows_splunk_ip: "10.2.20.1"
 attack_range_windows_uf_url: "https://download.splunk.com/products/universalforwarder/releases/9.3.0/windows/splunkforwarder-9.3.0-51ccf43db5bd-x64-release.msi"
 attack_range_windows_password: "changeme123!"
 attack_range_windows_install_additional_tools: false
+# Chocolatey packages installed when attack_range_windows_install_additional_tools is true
+attack_range_windows_additional_tools: [firefox, git, notepadplusplus, 7zip, python]
 ```
 
 ## Dependencies

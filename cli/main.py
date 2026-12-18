@@ -1,11 +1,9 @@
 import argparse
 import sys
 from pathlib import Path
-from typing import get_args
 from uuid import UUID
 
 from attack_range.application.overrides import DeployOverrides, FieldOverride, OverrideError, parse_field_override
-from attack_range.domain.entities.common import Provider
 from attack_range.use_cases.share import ShareError, parse_source
 from cli.actions.get import get_action
 from cli.actions.init import init_action
@@ -34,7 +32,12 @@ def main(argv: list[str] | None = None) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
 
     build = actions.add_parser("build", help="Register a template as a new cyber range and create it")
-    _template_arguments(build)
+    build.add_argument(
+        "template",
+        metavar="TEMPLATE",
+        help="Name of a template: a shipped one such as aws/ar_aws_splunk_minimal, or one saved in "
+        "~/.attack_range/templates. New ranges are only built from templates",
+    )
     _override_arguments(build)
     build.add_argument(
         "--name",
@@ -179,7 +182,7 @@ def main(argv: list[str] | None = None) -> None:
 
     args = parser.parse_args(argv)
     if args.action == "build":
-        sys.exit(build_action(args.location, args.provider, args.local_state, _overrides(args), args.name))
+        sys.exit(build_action(args.template, args.local_state, _overrides(args), args.name))
     if args.action == "update" and args.update_action == "add":
         sys.exit(update_action(args.range_id, args.location, args.terraform, _overrides(args)))
     if args.action == "update" and args.update_action == "change":
@@ -215,20 +218,6 @@ def main(argv: list[str] | None = None) -> None:
     if args.action == "upload":
         sys.exit(upload_azure_action(args.vhd, args.region, args.os_type, args.generation))
     sys.exit(list_action(args.all))
-
-
-def _template_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "location",
-        type=Path,
-        metavar="PATH",
-        help="A cyber range .yaml file, or a directory of them",
-    )
-    parser.add_argument(
-        "--provider",
-        choices=get_args(Provider),
-        help="Provider whose bindings to use. Required when the documents bind more than one",
-    )
 
 
 def _override_arguments(parser: argparse.ArgumentParser) -> None:

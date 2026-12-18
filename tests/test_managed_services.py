@@ -26,7 +26,12 @@ from attack_range.use_cases.provision import ProvisionOutputBoundary, ProvisionO
 from attack_range_infrastructure.guests import AnsibleGuestProvisioner, _write_server_play
 from attack_range_infrastructure.services import AmplifyDeployer, ContentServiceDeployer
 from attack_range_infrastructure.services.content import render_text
-from attack_range_infrastructure.storage import AttackRangeHome, FileCyberRangeRepository, FileRangeDocuments
+from attack_range_infrastructure.storage import (
+    AttackRangeHome,
+    FileCyberRangeRepository,
+    FileRangeDocuments,
+    FileTemplateCatalog,
+)
 from attack_range_infrastructure.terraform.renderers.aws import AwsRenderer
 from conftest import REPO, RESOURCE_ID, RESOURCE_USER, VALID_KEY
 from mocks.in_memory_range_store import InMemoryRangeStore
@@ -354,10 +359,11 @@ def test_build_provisions_matomo_then_deploys_the_site(home: AttackRangeHome) ->
         documents=FileRangeDocuments(home, repository),
         store=store,
         provisioner=FakeProvisioner(),
+        templates=FileTemplateCatalog(home),
         guests=guests,
         operator=OpenOperator(),  # type: ignore[arg-type]
         services=deployer,
-    ).execute(BuildInputDto(location=TEMPLATE, user_name=RESOURCE_USER))
+    ).execute(BuildInputDto(template="aws/ar_aws_amplify_matomo", user_name=RESOURCE_USER))
 
     presented = boundary.presented
     assert presented is not None and presented.success, presented

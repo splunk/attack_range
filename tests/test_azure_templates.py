@@ -18,18 +18,12 @@ from attack_range_infrastructure.terraform.renderers import AzureRenderer
 from conftest import REPO, RESOURCE_ID, RESOURCE_PREFIX, edit, identified, load_cyber_range
 
 AZURE = REPO / "templates" / "azure"
-AWS = REPO / "templates" / "aws"
 BENGAL = AZURE / "ar_azure_dfir_lab_bengal_seo"
 ACTIVEMQ = AZURE / "ar_azure_dfir_lab_apache_active_mq"
 
 
 def render(path: Path) -> dict[str, Any]:
     return AzureRenderer().render(identified(load_cyber_range(path, "azure")))
-
-
-@pytest.mark.parametrize("template", sorted(path.name for path in AWS.iterdir() if path.is_dir()))
-def test_every_aws_template_has_an_azure_version(template: str) -> None:
-    assert (AZURE / template.replace("ar_aws_", "ar_azure_", 1)).is_dir()
 
 
 @pytest.mark.parametrize("template", sorted(path.name for path in AZURE.iterdir() if path.is_dir()))

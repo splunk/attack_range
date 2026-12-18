@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from attack_range.application.cyber_range import CyberRangeError, Document
+from attack_range.application.templates import TemplateCatalog, TemplateError, TemplateNotFound
 from attack_range.domain.entities import parse_document
 
 from .file_cyber_range_repository import USER_DATA_DIR, FileCyberRangeRepository
@@ -33,14 +34,6 @@ class TemplateExists(Exception):
     """Raised when a template name is already stored."""
 
 
-class TemplateNotFound(LookupError):
-    """Raised when no template is stored under a name."""
-
-
-class TemplateError(ValueError):
-    """Raised when a template name, file, or document set cannot be stored."""
-
-
 @dataclass(frozen=True)
 class StoredTemplate:
     """A template the catalog can build from."""
@@ -54,7 +47,7 @@ class StoredTemplate:
     """The config files as written in the template folder, keyed by file name."""
 
 
-class FileTemplateCatalog:
+class FileTemplateCatalog(TemplateCatalog):
     """Templates saved in the home folder, plus the templates shipped with attack range.
 
     A saved template is `templates/<name>/` in the home folder. A shipped template is

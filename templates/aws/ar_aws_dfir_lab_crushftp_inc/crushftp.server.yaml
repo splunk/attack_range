@@ -1,0 +1,69 @@
+apiVersion: v0.1
+kind: Server
+metadata:
+  name: crushftp
+spec:
+  network: ar
+  # The beachhead: the CrushFTP server the actor exploited, then used to install SimpleHelp and AnyDesk.
+  access:
+    username: Administrator
+    password: $PASSWORD$
+    winrm:
+      port: 5985
+      scheme: http
+      transport: basic
+      certValidation: ignore
+      timeoutSeconds: 1800
+  bootstrap:
+    userData: win.ps1
+  provisioning:
+    - type: ansible
+      role: attack_range_windows
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_windows
+      vars:
+        attack_range_windows_password: $PASSWORD$
+        attack_range_windows_splunk_ip: 10.0.2.10
+        attack_range_windows_uf_url: https://download.splunk.com/products/universalforwarder/releases/10.6.2.5/windows/splunkforwarder-10.6.2.5-b07ce3b48d58-windows-x64.msi
+    - type: ansible
+      role: attack_range_domain_join
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_domain_join
+      after:
+        - dc
+      collections:
+        - ansible.windows
+        - microsoft.ad
+      vars:
+        ar_domain_join_password: $PASSWORD$
+        ar_domain_join_domain_controller_ip: 10.0.2.11
+    # Supply a CrushFTP 11 build older than 11.3.4_23 as apps/CrushFTP11.zip to make the server
+    # vulnerable to CVE-2025-54309. Without it the role installs the current, patched build.
+    - type: ansible
+      role: attack_range_crushftp
+      repository: https://github.com/splunk/attack_range
+      revision: ar_v6
+      rolePath: ansible_roles/attack_range_crushftp
+      collections:
+        - ansible.windows
+        - community.windows
+      vars:
+        ar_crushftp_admin_user: crushadmin
+        ar_crushftp_admin_password: $PASSWORD$
+  services:
+    - name: Remote Desktop
+      scheme: rdp
+      username: Administrator
+      password: $PASSWORD$
+    - name: CrushFTP Web Interface
+      scheme: http
+      port: 8080
+      username: crushadmin
+      password: $PASSWORD$
+
+  interfaces:
+    - name: eth0
+      segment: mgmt
+      address: 10.0.2.12

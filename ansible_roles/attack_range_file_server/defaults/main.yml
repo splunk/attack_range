@@ -1,0 +1,37 @@
+---
+
+# Folder that holds the users' home folders, shared as ar_file_server_share_name.
+ar_file_server_path: 'C:\Shares\Users'
+ar_file_server_share_name: Users
+ar_file_server_share_description: User home folders
+# Comma-separated accounts, as ansible.windows.win_share takes them.
+ar_file_server_share_full: Administrators
+ar_file_server_share_change: Authenticated Users
+
+# One folder per name, filled with files of random (incompressible) bytes, so that a backup
+# or exfiltration tool moves real volume. Total: users x files x size.
+ar_file_server_users:
+  - alice.martin
+  - bob.chen
+  - carol.nguyen
+  - david.okafor
+  - emma.schmidt
+  - frank.rossi
+  - grace.kim
+  - henry.walsh
+ar_file_server_files_per_user: 25
+ar_file_server_file_size_kb: 512
+ar_file_server_file_names:
+  - Q3_Financials
+  - Payroll_Export
+  - Customer_List
+  - Contract_Draft
+  - Board_Minutes
+  - HR_Records
+  - Invoice_Archive
+  - Project_Plan
+ar_file_server_file_extensions:
+  - xlsx
+  - docx
+  - pdf
+  - csv

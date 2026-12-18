@@ -1,0 +1,48 @@
+---
+
+# CrushFTP 11 zip ("package without Java") in the controller's apps/ folder. CrushFTP's site
+# serves only the newest build, which is patched. To reproduce CVE-2025-54309, put a build
+# older than 11.3.4_23 (or 10.x older than 10.8.5) here under this name.
+ar_crushftp_file: CrushFTP11.zip
+
+# Folder on the controller that holds ar_crushftp_file: the apps/ folder of the attack_range
+# checkout, which the provisioner passes in ATTACK_RANGE_APPS_DIR.
+# Set ar_crushftp_path to an absolute path of the zip to use another file.
+ar_crushftp_path: ""
+ar_crushftp_apps_folder: "{{ lookup('ansible.builtin.env', 'ATTACK_RANGE_APPS_DIR') }}"
+
+# When the zip is not on the controller, download the current build instead (not vulnerable).
+# Set to false to fail instead.
+ar_crushftp_download_fallback: true
+ar_crushftp_url: "https://www.crushftp.com/early11/CrushFTP11.zip"
+
+# Folder the zip extracts into. The role finds CrushFTP.jar below it.
+ar_crushftp_extract_dir: 'C:\CrushFTP'
+
+# Admin account created with `java -jar CrushFTP.jar -a <user> <password>`.
+# CrushFTP's docs advise against special characters in a password set this way.
+ar_crushftp_admin_user: crushadmin
+ar_crushftp_admin_password: changeme123
+
+# CrushFTP 11 needs Java 17 or later.
+ar_crushftp_java_url: "https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"
+ar_crushftp_java_home: 'C:\Program Files\Java\temurin21-jre'
+
+ar_crushftp_task_name: CrushFTP
+ar_crushftp_max_heap: 1024M
+
+# Ports opened in the Windows firewall. The DFIR report's server took exploit traffic on 9090.
+ar_crushftp_firewall_ports:
+  - { name: FTP, port: 21 }
+  - { name: HTTPS, port: 443 }
+  - { name: SFTP, port: 2222 }
+  - { name: HTTP, port: 8080 }
+  - { name: HTTP alternate, port: 9090 }
+# Port the role waits on after starting CrushFTP.
+ar_crushftp_wait_port: 8080
+
+ar_crushftp_download_dir: 'C:\ProgramData\ansible\downloads'
+
+# Forward CrushFTP's server log to Splunk with the Universal Forwarder.
+ar_crushftp_splunk_monitor: true
+ar_crushftp_splunk_index: win
