@@ -1,0 +1,6 @@
+name: 'DFIR Lab: CrushFTP and INC Ransomware'
+description: 'Incident-response lab after the DFIR Report''s CrushFTP and INC ransomware case: a domain with a CrushFTP 11 server, a file share, a Veeam backup server, a workstation, and Kali. Vulnerable to CVE-2025-54309 only with an old CrushFTP build in apps/CrushFTP11.zip.'
+references:
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+id: 27df377d-d5b7-4b11-b14b-3aee8d8523fa
+date: 2026-12-18

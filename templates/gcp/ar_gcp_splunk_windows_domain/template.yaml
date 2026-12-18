@@ -1,0 +1,4 @@
+name: Splunk and Active Directory
+description: 'Active Directory lab: a domain controller and a Windows server that joins the domain, both logging to Splunk.'
+id: 09638f5f-3868-429e-b5ee-7021c2550ac6
+date: 2026-12-16

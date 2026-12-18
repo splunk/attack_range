@@ -1,0 +1,4 @@
+name: Splunk Enterprise Security
+description: The minimal Splunk server plus Splunk Enterprise Security. Needs the ES package in apps/.
+id: 8f31f593-76f7-4c31-8769-b5a93b718ace
+date: 2026-12-16

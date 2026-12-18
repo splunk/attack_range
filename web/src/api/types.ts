@@ -151,10 +151,24 @@ export type ShareView = {
   config: string | null;
 };
 
+/** The `template.yaml` of a template folder. */
+export type TemplateInfo = {
+  id: string;
+  /** Display name. */
+  name: string;
+  description: string;
+  /** Links to reports or articles the template is based on. Missing from older APIs. */
+  references?: string[];
+  /** ISO date, YYYY-MM-DD. */
+  date: string;
+};
+
 export type TemplateSummary = {
   name: string;
   provider: string;
   network: string;
+  /** Null when the template has no template.yaml. Missing from older APIs. */
+  info?: TemplateInfo | null;
 };
 
 export type TemplateDetail = TemplateSummary & {

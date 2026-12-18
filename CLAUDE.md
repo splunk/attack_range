@@ -18,7 +18,7 @@ A server is whatever its roles make it. There are no fixed server types.
 1. **Clarify the lab.** Ask for the provider (`aws`, `azure`, `gcp`), the servers and their OS, what software each server runs, which logs go to Splunk, and which attacks the lab should support. Ask only for what you can't infer.
 2. **Start from the closest bundled template.** Copy it rather than writing from scratch (see [Bundled templates](#bundled-templates)). Keep its network, the Splunk server, and the Windows bootstrap unless the user wants something else.
 3. **Find roles for each piece of software.** Follow the [role selection order](#choosing-ansible-roles). Search Ansible Galaxy with the `ansible-galaxy` MCP server before you write any new role.
-4. **Write the documents.** Use one file per document, named `<name>.<kind>.<provider>.yaml` (see [Folder layout](#folder-layout)).
+4. **Write the documents.** Use one file per document, named `<name>.<kind>.<provider>.yaml` (see [Folder layout](#folder-layout)). Add a `template.yaml` with `name`, `description`, a new `id` (`uuidgen | tr A-Z a-z`), today's `date`, and optional `references` (links, such as the DFIR Report case the lab rebuilds) (see [docs/templates.md](docs/templates.md#templateyaml)).
 5. **Validate** the template offline (see [Validating](#validating)), and fix every error.
 6. **Document it.** For a bundled template, add a row to the provider's table in [docs/templates.md](docs/templates.md). For a new role, add a section to [docs/ansible-roles.md](docs/ansible-roles.md).
 7. **Tell the user what you couldn't verify**: a Galaxy role you haven't seen run, a marketplace image that needs terms accepted, a licensed package they must download into `apps/`.
@@ -243,6 +243,7 @@ Servers can't read each other's outputs. Coordinate them with `after` and fixed 
 
 ```text
 templates/<provider>/ar_<provider>_<name>/      # bundled; users' own templates go in ~/.attack_range/templates/<name>/
+├── template.yaml                               # name, description, id (new UUID), date; not a document
 ├── ar.network.yaml
 ├── ar.network-binding.<provider>.yaml
 ├── <server>.server.yaml

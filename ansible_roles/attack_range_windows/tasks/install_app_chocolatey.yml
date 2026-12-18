@@ -1,6 +1,6 @@
 ---
 
-- name: install {{ item }}
-  ignore_errors: True
-  win_chocolatey:
+- name: Install {{ item }}
+  ignore_errors: true
+  chocolatey.chocolatey.win_chocolatey:
     name: "{{ item }}"

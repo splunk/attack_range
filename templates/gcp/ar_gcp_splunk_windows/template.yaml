@@ -1,0 +1,4 @@
+name: Splunk and Windows
+description: Splunk plus a Windows Server 2022 host with Sysmon and the Universal Forwarder. Guacamole on the Splunk server gives browser RDP to the Windows host.
+id: b747bc30-dd36-4a0a-a9cb-e082bcfc394a
+date: 2026-12-16

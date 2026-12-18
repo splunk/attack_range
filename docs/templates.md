@@ -98,6 +98,7 @@ The folder name is the template name: 1 to 63 lowercase letters, digits, or hyph
 
 ```text
 my-lab/
+├── template.yaml                         # display name, description, id, date
 ├── ar.network.yaml                       # Network
 ├── ar.network-binding.aws.yaml           # NetworkBinding for AWS
 ├── ar.network-binding.azure.yaml         # NetworkBinding for Azure (optional)
@@ -112,7 +113,22 @@ my-lab/
     └── website/
 ```
 
-Attack Range reads every `*.yaml` and `*.yml` file in the folder. File names don't matter, but `<name>.<kind>.<provider>.yaml` keeps a template readable. You can also put all documents into one file, separated by `---`.
+Attack Range reads every `*.yaml` and `*.yml` file in the folder, except `template.yaml`. File names don't matter, but `<name>.<kind>.<provider>.yaml` keeps a template readable. You can also put all documents into one file, separated by `---`.
+
+### template.yaml
+
+`template.yaml` describes the template. It isn't a range document, and it's optional. The web console shows its name as the template's title, and its description, id, and date on the template cards and the template page:
+
+```yaml
+name: Splunk and Windows                   # display name
+description: Splunk plus a Windows Server 2022 host with Sysmon and the Universal Forwarder.
+references:                                # optional links, shown on the template page
+  - https://example.com/report-the-lab-is-based-on/
+id: b747bc30-dd36-4a0a-a9cb-e082bcfc394a   # a UUID, unique across templates
+date: 2026-12-16                           # when the template was created
+```
+
+`references` is optional: a list of `http` or `https` links, such as the DFIR Report case a DFIR lab rebuilds. The web console shows them on the template card and in a References list on the template page. No other keys are allowed. A template saved in the web console or with `POST /templates` gets a `template.yaml` with a new id and today's date. Its name, description, and references come from the request's `title`, `description`, and `references`, or from a `template.yaml` among the uploaded files. A copy made with **Copy to new template** keeps the references. Every bundled template has a `template.yaml`, and each DFIR lab links its DFIR Report case.
 
 Each server needs one `ServerBinding` for the provider you build on. A template you build from must bind exactly one provider, so keep one template per provider, as the bundled templates do.
 

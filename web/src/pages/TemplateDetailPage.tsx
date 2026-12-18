@@ -1,4 +1,16 @@
-import { Copy, FileCode2, MapPin, Network, Rocket, Server, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  BookOpen,
+  CalendarDays,
+  Copy,
+  ExternalLink,
+  FileCode2,
+  MapPin,
+  Network,
+  Rocket,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 
@@ -13,6 +25,7 @@ import {
   ServerCard,
   machineSize,
 } from "@/components/templates/TemplateConfiguration";
+import { TemplateDiagram } from "@/components/templates/TemplateDiagram";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { CopyText } from "@/components/ui/CopyButton";
@@ -22,6 +35,7 @@ import { Stat } from "@/components/ui/Stat";
 import { EmptyState } from "@/components/ui/StateMessage";
 import { Tab, TabCount, TabList, TabPanel, Tabs } from "@/components/ui/Tabs";
 import { useAsync } from "@/hooks/useAsync";
+import { formatDate, referenceLabel } from "@/lib/format";
 import { ANYWHERE } from "@/lib/perimeter";
 import { machineFor, readTemplate, type TemplateModel } from "@/lib/templateModel";
 import { templateFiles } from "@/lib/templateFiles";
@@ -61,18 +75,32 @@ export function TemplateDetailPage() {
         </span>
       }
       meta={
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
-          <CopyText value={detail.name} label="template name" className="[&>span:first-child]:text-muted" />
-          <span className="inline-flex items-center gap-1.5">
-            <Network className="h-3.5 w-3.5" />
-            {detail.network}
-          </span>
-          {model.locations.length ? (
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="h-3.5 w-3.5" />
-              {model.locations.join(", ")}
-            </span>
+        <div className="flex flex-col gap-2">
+          {detail.info?.description ? (
+            <p className="max-w-3xl text-sm leading-6 text-muted">{detail.info.description}</p>
           ) : null}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
+            <CopyText value={detail.name} label="template name" className="[&>span:first-child]:text-muted" />
+            <span className="inline-flex items-center gap-1.5">
+              <Network className="h-3.5 w-3.5" />
+              {detail.network}
+            </span>
+            {model.locations.length ? (
+              <span className="inline-flex items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5" />
+                {model.locations.join(", ")}
+              </span>
+            ) : null}
+            {detail.info ? (
+              <>
+                <span className="inline-flex items-center gap-1.5" title="Template date">
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  {formatDate(detail.info.date)}
+                </span>
+                <CopyText value={detail.info.id} label="template id" className="[&>span:first-child]:text-muted" />
+              </>
+            ) : null}
+          </div>
         </div>
       }
       actions={
@@ -113,6 +141,7 @@ export function TemplateDetailPage() {
       <Tabs value={tab} onValueChange={setTab}>
         <TabList>
           <Tab value="overview">Overview</Tab>
+          <Tab value="diagram">Diagram</Tab>
           <Tab value="network">
             Network
             {network ? <TabCount>{network.segments.length}</TabCount> : null}
@@ -138,6 +167,7 @@ export function TemplateDetailPage() {
               )}
             </section>
             <aside className="flex min-w-0 flex-col gap-4">
+              {detail.info?.references?.length ? <ReferenceList links={detail.info.references} /> : null}
               {network ? <PerimeterList sources={network.perimeter} /> : null}
               {network ? (
                 <Card
@@ -182,6 +212,14 @@ export function TemplateDetailPage() {
           </div>
         </TabPanel>
 
+        <TabPanel value="diagram">
+          {model.networks.length === 0 && model.servers.length === 0 ? (
+            <EmptyState title="Nothing to draw">This template has no network and no servers.</EmptyState>
+          ) : (
+            <TemplateDiagram model={model} title={templateTitle(detail)} />
+          )}
+        </TabPanel>
+
         <TabPanel value="network">
           {model.networks.length === 0 ? (
             <EmptyState title="No network">This template has no network document.</EmptyState>
@@ -207,6 +245,36 @@ export function TemplateDetailPage() {
         </TabPanel>
       </Tabs>
     </Page>
+  );
+}
+
+/** Reports and articles the template is based on, opened in a new tab. */
+function ReferenceList({ links }: { links: string[] }) {
+  return (
+    <Card icon={<BookOpen className="h-4 w-4" />} title="References" bodyClassName="p-0">
+      <ul>
+        {links.map((link) => {
+          const { host, title } = referenceLabel(link);
+          return (
+            <li key={link} className="border-t border-line first:border-t-0">
+              <a
+                href={link}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={link}
+                className="group flex items-start gap-3 px-4 py-2.5 hover:bg-white/[0.03]"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm text-ink group-hover:text-primary">{title}</span>
+                  <span className="block truncate text-xs text-muted">{host}</span>
+                </span>
+                <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted group-hover:text-primary" />
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 

@@ -1,30 +1,29 @@
 ---
 
-- debug:
-    var: ansible_distribution
+- name: Show the Windows edition
+  ansible.builtin.debug:
+    var: ansible_facts['distribution']
 
 - name: Disable Real-Time Protection of Windows Defender for Windows 10
-  ignore_errors: yes
-  win_regedit:
+  ignore_errors: true
+  ansible.windows.win_regedit:
     path: "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection"
     name: DisableRealtimeMonitoring
     type: dword
     data: 1
   register: _defender_policy
-  when: ansible_distribution | regex_search("Microsoft Windows 10") or
-        ansible_distribution | regex_search("Microsoft Windows 11")
+  when: ansible_facts['distribution'] is search('Microsoft Windows 1[01]')
 
 - name: Disable Windows Defender in Windows Server windows_domain_controller
-  win_feature:
+  ansible.windows.win_feature:
     name: Windows-Defender
     state: absent
   register: _defender_feature
-  when: not (ansible_distribution | regex_search("Microsoft Windows 10") or
-          ansible_distribution | regex_search("Microsoft Windows 11"))
+  when: ansible_facts['distribution'] is not search('Microsoft Windows 1[01]')
 
 # Reboot only when this run changed Defender. A later run leaves the host up.
 - name: Reboot to apply the Defender change
-  win_reboot:
+  ansible.windows.win_reboot:
   when: >-
     (_defender_policy is changed) or
     (_defender_feature.reboot_required | default(false))

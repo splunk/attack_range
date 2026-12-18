@@ -17,6 +17,8 @@ dependencies = [
     "rich>=15.0.0",
     "cryptography>=50.0.2",
     "flask-openapi3[elements]>=4.3,<5",
+    "ansible-core>=2.22.1",
+    "pywinrm>=0.5.0",
 ]
 
 [project.scripts]

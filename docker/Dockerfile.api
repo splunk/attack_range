@@ -36,18 +36,16 @@ WORKDIR /app
 COPY pyproject.toml uv.lock* ./
 RUN uv sync --no-dev --no-install-project
 
-# Ansible is not a project dependency; install it into the same environment, with WinRM support.
-# ansible-core plus only the collections the roles and templates use: the full `ansible` package
-# bundles ~100 collections and adds ~700 MB, which makes every image export slow.
+# ansible-core and pywinrm are project dependencies, installed by the sync above. Add only the
+# collections the roles and templates use: the full `ansible` package bundles ~100 collections
+# and adds ~700 MB, which makes every image export slow.
 # Ranges still install the collections their templates list (guests.py), on top of these.
-RUN uv pip install ansible-core pywinrm && \
-    ansible-galaxy collection install --no-cache -p /usr/share/ansible/collections \
+RUN ansible-galaxy collection install --no-cache -p /usr/share/ansible/collections \
         ansible.windows community.windows microsoft.ad ansible.posix \
         community.general amazon.aws chocolatey.chocolatey
 
 COPY . .
-# --inexact: a plain `uv sync` removes packages the lock file does not list, which would delete ansible.
-RUN uv sync --no-dev --inexact && \
+RUN uv sync --no-dev && \
     ansible-playbook --version && python -c "import winrm"
 
 ENV ATTACK_RANGE_HOME=/root/.attack_range \

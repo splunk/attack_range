@@ -23,16 +23,25 @@ from .user_config import UserConfig
 
 USER_DATA_DIR = "user-data"
 SUFFIXES = (".yaml", ".yml")
+TEMPLATE_INFO_FILE = "template.yaml"
+"""Name, description, id, and date of a template. It describes the template and is not a range document."""
 BUILTIN_USER_DATA = Path(__file__).resolve().parents[1] / "config" / "user_data"
 
 
 def document_files(location: Path) -> list[Path]:
-    """The YAML files of a template: the file itself, or every `*.yaml` and `*.yml` directly in the directory."""
+    """The YAML files of a template: the file itself, or every `*.yaml` and `*.yml` directly in the directory.
+
+    `template.yaml` in a directory describes the template and is left out.
+    """
     location = Path(location)
     if location.is_file():
         return [location]
     if location.is_dir():
-        return sorted(path for path in location.iterdir() if path.is_file() and path.suffix in SUFFIXES)
+        return sorted(
+            path
+            for path in location.iterdir()
+            if path.is_file() and path.suffix in SUFFIXES and path.name != TEMPLATE_INFO_FILE
+        )
     raise CyberRangeError(f"{location} is neither a file nor a directory")
 
 

@@ -1,19 +1,24 @@
 """Named range templates stored as YAML so build can load them."""
 
+import datetime
 import re
 import shutil
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from attack_range.application.cyber_range import CyberRangeError, Document
 from attack_range.application.templates import TemplateCatalog, TemplateError, TemplateNotFound
 from attack_range.domain.entities import parse_document
 
-from .file_cyber_range_repository import USER_DATA_DIR, FileCyberRangeRepository
+from .file_cyber_range_repository import TEMPLATE_INFO_FILE, USER_DATA_DIR, FileCyberRangeRepository
 from .home import AttackRangeHome
 
+_LINK = re.compile(r"https?://[^\s/]+\S*")
 _NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _SEGMENT = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 _FILE_NAME = re.compile(r"^[^/\\]+\.[^/\\.]+$")
@@ -34,6 +39,35 @@ class TemplateExists(Exception):
     """Raised when a template name is already stored."""
 
 
+class TemplateInfo(BaseModel):
+    """What `template.yaml` in a template folder says about the template."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=1, max_length=120)
+    description: str = ""
+    references: tuple[str, ...] = ()
+    """Links to reports or articles the template is based on. Optional."""
+    id: uuid.UUID
+    date: datetime.date
+
+    @field_validator("references")
+    @classmethod
+    def _links(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        links = tuple(link.strip() for link in value)
+        for link in links:
+            if not _LINK.fullmatch(link):
+                raise ValueError(f"{link!r} is not an http or https link")
+        return links
+
+    def to_yaml(self) -> str:
+        data: dict[str, object] = {"name": self.name, "description": self.description}
+        if self.references:
+            data["references"] = list(self.references)
+        data |= {"id": str(self.id), "date": self.date}
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=1000)
+
+
 @dataclass(frozen=True)
 class StoredTemplate:
     """A template the catalog can build from."""
@@ -45,6 +79,8 @@ class StoredTemplate:
     files: dict[str, str]
     document_files: dict[str, str] = field(default_factory=dict)
     """The config files as written in the template folder, keyed by file name."""
+    info: Optional[TemplateInfo] = None
+    """The contents of `template.yaml`, when the template has one."""
 
 
 class FileTemplateCatalog(TemplateCatalog):
@@ -53,16 +89,38 @@ class FileTemplateCatalog(TemplateCatalog):
     A saved template is `templates/<name>/` in the home folder. A shipped template is
     `templates/<provider>/<name>/` in the repository and is named `provider/name`.
     Each document is one YAML file. Bootstrap files live under `user-data/`.
+    `template.yaml` holds the template's display name, description, id, and date.
     `$USER$` and `$PASSWORD$` stay in those files and are replaced when a range is loaded.
     """
 
     def __init__(self, home: AttackRangeHome) -> None:
         self._home = home
 
-    def create(self, name: str, documents: list[object], files: dict[str, str]) -> StoredTemplate:
-        """Validate a template and store it. An existing name is left unchanged."""
+    def create(
+        self,
+        name: str,
+        documents: list[object],
+        files: dict[str, str],
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        references: Optional[list[str]] = None,
+    ) -> StoredTemplate:
+        """Validate a template and store it. An existing name is left unchanged.
+
+        `template.yaml` gets a new id and today's date. `title` is its display name and defaults to `name`.
+        """
         checked = _template_name(name)
         _file_names(files)
+        try:
+            info = TemplateInfo(
+                id=uuid.uuid4(),
+                name=(title or "").strip() or checked,
+                description=(description or "").strip(),
+                references=tuple(references or ()),
+                date=datetime.date.today(),
+            )
+        except ValidationError as error:
+            raise TemplateError(_info_problem(error)) from error
         destination = self._home.templates_dir / checked
         if destination.exists():
             raise TemplateExists(f"template {checked} already exists")
@@ -73,6 +131,7 @@ class FileTemplateCatalog(TemplateCatalog):
             shutil.rmtree(staging)
         try:
             _write(staging, parsed, files)
+            (staging / TEMPLATE_INFO_FILE).write_text(info.to_yaml())
             cyber_range = FileCyberRangeRepository(self._home).load(staging)
         except (CyberRangeError, OSError, ValueError) as error:
             shutil.rmtree(staging, ignore_errors=True)
@@ -130,7 +189,13 @@ class FileTemplateCatalog(TemplateCatalog):
             for document in repository.documents(directory)
         )
         return StoredTemplate(
-            name, cyber_range.provider, cyber_range.name, documents, _files(directory), _document_files(directory)
+            name,
+            cyber_range.provider,
+            cyber_range.name,
+            documents,
+            _files(directory),
+            _document_files(directory),
+            read_info(directory),
         )
 
     def _stored(self, name: str, provider: str, network: str, directory: Path) -> StoredTemplate:
@@ -139,7 +204,33 @@ class FileTemplateCatalog(TemplateCatalog):
             document.model_dump(mode="json", by_alias=True, exclude_none=True)
             for document in repository.documents(directory)
         )
-        return StoredTemplate(name, provider, network, documents, _files(directory), _document_files(directory))
+        return StoredTemplate(
+            name, provider, network, documents, _files(directory), _document_files(directory), read_info(directory)
+        )
+
+
+def read_info(directory: Path) -> Optional[TemplateInfo]:
+    """The `template.yaml` of a template folder, or None when it has none."""
+    path = directory / TEMPLATE_INFO_FILE
+    if not path.is_file():
+        return None
+    try:
+        data = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as error:
+        raise TemplateError(f"{TEMPLATE_INFO_FILE}: {error}") from error
+    if not isinstance(data, dict):
+        raise TemplateError(f"{TEMPLATE_INFO_FILE}: expected name, description, references, id, and date")
+    try:
+        return TemplateInfo.model_validate(data)
+    except ValidationError as error:
+        raise TemplateError(_info_problem(error)) from error
+
+
+def _info_problem(error: ValidationError) -> str:
+    problems = "; ".join(
+        f"{'.'.join(str(part) for part in item['loc']) or 'value'}: {item['msg']}" for item in error.errors()
+    )
+    return f"{TEMPLATE_INFO_FILE}: {problems}"
 
 
 def _bundled_root() -> Path:
@@ -241,7 +332,7 @@ def _document_files(directory: Path) -> dict[str, str]:
     return {
         path.name: path.read_text()
         for path in sorted(directory.iterdir())
-        if path.is_file() and path.suffix.lower() in (".yaml", ".yml", ".json")
+        if path.is_file() and path.suffix.lower() in (".yaml", ".yml", ".json") and path.name != TEMPLATE_INFO_FILE
     }
 
 

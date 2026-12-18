@@ -379,29 +379,48 @@ function FactList({ facts }: { facts: Fact[] }) {
   );
 }
 
-function ValueBlock({ value }: { value: unknown }) {
+/**
+ * A spec as label/value rows. The layout follows the width of the card, not of the window:
+ * a value sits next to its label when it fits and wraps below it otherwise.
+ * A nested object always goes below its label, indented, so deep specs stay readable in narrow cards.
+ */
+function ValueBlock({ value, nested = false }: { value: unknown; nested?: boolean }) {
   const rows = Object.entries(asRecord(value) ?? {});
   if (rows.length === 0 && !Array.isArray(value)) return null;
   if (Array.isArray(value)) return <ValueList value={value} />;
   return (
-    <dl className="mt-2 flex flex-col gap-1.5">
-      {rows.map(([key, item]) => (
-        <div key={key} className="grid gap-1 border-t border-line pt-1.5 sm:grid-cols-[minmax(8rem,12rem)_minmax(0,1fr)]">
-          <dt className="text-xs text-muted">{words(key)}</dt>
-          <dd className="min-w-0 text-xs text-ink">
-            <ValueList value={item} />
-          </dd>
-        </div>
-      ))}
+    <dl className={cn("flex flex-col", nested ? "mt-1 gap-1 border-l border-line pl-3" : "mt-2 gap-1.5")}>
+      {rows.map(([key, item]) => {
+        const block = isBlock(item);
+        return (
+          <div
+            key={key}
+            className={cn("flex flex-wrap items-baseline gap-x-3 gap-y-0.5", !nested && "border-t border-line pt-1.5")}
+          >
+            <dt className={cn("text-xs text-muted", block ? "basis-full" : "w-28 shrink-0")}>{words(key)}</dt>
+            <dd className={cn("min-w-0 text-xs text-ink", block ? "basis-full" : "min-w-[8rem] flex-1")}>
+              <ValueList value={item} />
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
+}
+
+/** Objects and lists of objects get their own lines under the label. */
+function isBlock(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0 && value.every((item) => asRecord(item));
+  const record = asRecord(value);
+  return record !== null && Object.keys(record).length > 0;
 }
 
 function ValueList({ value }: { value: unknown }): ReactNode {
   if (value == null || value === "") return <span className="text-muted">—</span>;
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return <span className="break-all">{String(value)}</span>;
+    return <span className="break-words">{String(value)}</span>;
   }
+  if (Array.isArray(value) && value.length === 0) return <span className="text-muted">—</span>;
   if (Array.isArray(value)) {
     const objects = value.map(asRecord);
     if (value.length > 0 && objects.every((item) => item)) {
@@ -433,11 +452,12 @@ function ValueList({ value }: { value: unknown }): ReactNode {
         </div>
       );
     }
-    return <span className="break-all">{value.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(", ")}</span>;
+    return <span className="break-words">{value.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(", ")}</span>;
   }
   const record = asRecord(value);
   if (!record) return null;
-  return <ValueBlock value={record} />;
+  if (Object.keys(record).length === 0) return <span className="text-muted">—</span>;
+  return <ValueBlock value={record} nested />;
 }
 
 function words(key: string): string {

@@ -1,6 +1,6 @@
 ---
 
-- name: install Chocolatey CLI
-  win_chocolatey:
+- name: Install Chocolatey CLI
+  chocolatey.chocolatey.win_chocolatey:
     name: 'chocolatey'
     state: present

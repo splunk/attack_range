@@ -16,7 +16,13 @@ attack_range_windows_additional_tools: [firefox, git, notepadplusplus, 7zip, pyt
 
 ## Dependencies
 
-None.
+No roles. The tasks use modules from these collections, which must be installed on the controller:
+
+- `ansible.windows`
+- `community.windows` (audit policy)
+- `chocolatey.chocolatey`, only when `attack_range_windows_install_additional_tools` is true
+
+In an Attack Range template, list them in the step's `collections`.
 
 ## Example Playbook
 

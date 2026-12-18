@@ -30,12 +30,18 @@ export function ProviderBadge({ provider, className }: { provider: string; class
   );
 }
 
-/** "aws/ar_aws_splunk_windows_domain" → "Splunk windows domain". */
+/** The name in template.yaml, else "aws/ar_aws_splunk_windows_domain" → "Splunk windows domain". */
 export function templateTitle(template: TemplateSummary): string {
+  if (template.info?.name) return template.info.name;
   let base = template.name.split("/").pop() ?? template.name;
   base = base.replace(/^ar[_-]/i, "").replace(new RegExp(`^${template.provider}[_-]`, "i"), "");
   const words = base.replace(/[_-]+/g, " ").trim();
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : template.name;
+}
+
+/** The text a template search matches against. */
+export function templateSearchText(template: TemplateSummary): string {
+  return `${template.name} ${templateTitle(template)} ${template.network} ${template.info?.description ?? ""}`.toLowerCase();
 }
 
 /** Choose one stored template from cards, with a text filter and provider filter. */
@@ -56,7 +62,7 @@ export function TemplatePicker({
   const shown = templates.filter((template) => {
     if (provider && template.provider !== provider) return false;
     if (!needle) return true;
-    return `${template.name} ${templateTitle(template)} ${template.network}`.toLowerCase().includes(needle);
+    return templateSearchText(template).includes(needle);
   });
 
   return (
@@ -121,6 +127,9 @@ export function TemplatePicker({
                   {active ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
                 </span>
               </div>
+              {template.info?.description ? (
+                <p className="line-clamp-2 text-xs text-muted">{template.info.description}</p>
+              ) : null}
               <div className="flex flex-wrap items-center gap-1.5">
                 <ProviderBadge provider={template.provider} />
                 <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-muted">

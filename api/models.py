@@ -1,6 +1,7 @@
 """Request and response models. flask-openapi3 turns these into the OpenAPI document."""
 
-from typing import Any, Literal
+import datetime
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -155,6 +156,14 @@ class TemplateBody(BaseModel):
     """A named range template. Documents use the same fields as the YAML range config."""
 
     name: str = Field(description="Unique template name. Used later as template on build")
+    title: Optional[str] = Field(
+        default=None,
+        description="Display name stored in template.yaml. Defaults to name",
+    )
+    description: Optional[str] = Field(default=None, description="Description stored in template.yaml")
+    references: Optional[list[str]] = Field(
+        default=None, description="Links stored in template.yaml, such as the report a lab is based on"
+    )
     documents: list[dict[str, Any]] = Field(
         default_factory=list,
         description="Network, NetworkBinding, Server, and ServerBinding documents, in camelCase",
@@ -176,12 +185,23 @@ class TemplateBody(BaseModel):
         return self
 
 
+class TemplateInfo(BaseModel):
+    """The template.yaml of a template: its display name, description, id, and date."""
+
+    id: UUID
+    name: str
+    description: str
+    references: list[str] = Field(default_factory=list, description="Links to reports or articles")
+    date: datetime.date
+
+
 class TemplateSummary(BaseModel):
     """One stored template."""
 
     name: str
     provider: str
     network: str
+    info: Optional[TemplateInfo] = Field(default=None, description="From template.yaml. Null when the template has none")
 
 
 class TemplateListResponse(BaseModel):

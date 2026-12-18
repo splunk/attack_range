@@ -1,0 +1,6 @@
+name: 'DFIR Lab: Bengal SEO'
+description: A static website on AWS Amplify, tracked by a public Matomo server, plus Windows and Kali.
+references:
+- https://thedfirreport.com/2026/08/24/bengalseo-part-1-anatomy-of-the-operation/
+id: 8c2f8b94-6ff2-4917-8dda-f95a1834846f
+date: 2026-12-08

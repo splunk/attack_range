@@ -1,17 +1,17 @@
-import { MapPin, Network, Plus, Rocket, Search, Server } from "lucide-react";
+import { BookOpen, CalendarDays, MapPin, Network, Plus, Rocket, Search, Server } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { getTemplate, listTemplates } from "@/api/client";
 import type { TemplateSummary } from "@/api/types";
-import { ProviderBadge, providerLabel, templateTitle } from "@/components/ranges/TemplatePicker";
+import { ProviderBadge, providerLabel, templateSearchText, templateTitle } from "@/components/ranges/TemplatePicker";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 import { EmptyState } from "@/components/ui/StateMessage";
 import { useAsync } from "@/hooks/useAsync";
 import { cn } from "@/lib/cn";
-import { templateHref } from "@/lib/format";
+import { formatDate, referenceLabel, templateHref } from "@/lib/format";
 import { readTemplate } from "@/lib/templateModel";
 
 export function TemplatesPage() {
@@ -25,7 +25,7 @@ export function TemplatesPage() {
   const rows = all.filter((template) => {
     if (provider && template.provider !== provider) return false;
     if (!needle) return true;
-    return `${template.name} ${templateTitle(template)} ${template.network}`.toLowerCase().includes(needle);
+    return templateSearchText(template).includes(needle);
   });
   const saved = rows.filter((template) => !template.name.includes("/"));
   const shipped = rows.filter((template) => template.name.includes("/"));
@@ -59,7 +59,7 @@ export function TemplatesPage() {
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search by name or network"
+              placeholder="Search by name, description, or network"
               aria-label="Search templates"
               className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none"
             />
@@ -175,6 +175,29 @@ function TemplateCard({ template }: { template: TemplateSummary }) {
           <ProviderBadge provider={template.provider} />
         </div>
 
+        {template.info?.description ? (
+          <p className="line-clamp-3 text-xs leading-relaxed text-muted">{template.info.description}</p>
+        ) : null}
+
+        {template.info?.references?.length ? (
+          <ul className="flex flex-wrap gap-1.5" aria-label="References">
+            {template.info.references.map((link) => (
+              <li key={link}>
+                <a
+                  href={link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={link}
+                  className="relative z-10 inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 text-xs text-muted hover:border-primary/50 hover:text-primary"
+                >
+                  <BookOpen className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{referenceLabel(link).host}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <span className="inline-flex items-center gap-1.5">
             <Network className="h-3.5 w-3.5" />
@@ -190,6 +213,12 @@ function TemplateCard({ template }: { template: TemplateSummary }) {
             <span className="inline-flex items-center gap-1.5">
               <MapPin className="h-3.5 w-3.5" />
               {model.locations.join(", ")}
+            </span>
+          ) : null}
+          {template.info?.date ? (
+            <span className="inline-flex items-center gap-1.5" title="Template date">
+              <CalendarDays className="h-3.5 w-3.5" />
+              {formatDate(template.info.date)}
             </span>
           ) : null}
         </div>

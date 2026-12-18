@@ -48,6 +48,10 @@ export function NewTemplatePage() {
   const [params] = useSearchParams();
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  // Links of the copied template; kept when it is saved under a new name.
+  const [references, setReferences] = useState<string[]>([]);
   const [files, setFiles] = useState<Draft[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [source, setSource] = useState<TemplateSummary | null>(null);
@@ -111,6 +115,8 @@ export function NewTemplatePage() {
       setSelectedId(next[0]?.id ?? null);
       setSource(detail);
       if (!name.trim()) setName(suggestName(detail.name));
+      if (!description.trim() && detail.info?.description) setDescription(detail.info.description);
+      setReferences(detail.info?.references ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : `Could not load ${templateName}.`);
     } finally {
@@ -179,7 +185,11 @@ export function NewTemplatePage() {
     try {
       const documentFiles = Object.fromEntries(configs.map((file) => [file.name.trim(), file.content]));
       const startup = Object.fromEntries(scripts.map((file) => [file.name.trim(), file.content]));
-      const result = await createTemplate(trimmedName, documentFiles, startup);
+      const result = await createTemplate(trimmedName, documentFiles, startup, {
+        title: title.trim(),
+        description: description.trim(),
+        references,
+      });
       setSaved(true);
       toast({ title: "Template saved", description: result.name });
       navigate(templateHref(result.name));
@@ -217,6 +227,34 @@ export function NewTemplatePage() {
                   : "Lowercase letters, digits, and hyphens. The name must not be taken yet."}
               </span>
             </label>
+
+            <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-medium text-ink">
+                  Display name <span className="font-normal text-muted">(optional)</span>
+                </span>
+                <input
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder={trimmedName || "Splunk and Windows lab"}
+                  maxLength={120}
+                  className={cn(controlClass, "h-10")}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-medium text-ink">
+                  Description <span className="font-normal text-muted">(optional)</span>
+                </span>
+                <textarea
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  placeholder="What the lab is for and what it contains"
+                  rows={2}
+                  className={cn(controlClass, "min-h-10 resize-y py-2")}
+                />
+              </label>
+            </div>
+            <p className="-mt-3 text-xs text-muted">Stored in template.yaml with a new id and today's date.</p>
 
             <div>
               <span className="mb-1.5 block text-sm font-medium text-ink">Start from</span>

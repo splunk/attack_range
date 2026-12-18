@@ -1,0 +1,6 @@
+name: 'DFIR Lab: Apache ActiveMQ'
+description: 'Incident-response lab: a domain with an ActiveMQ 5.18.2 server vulnerable to CVE-2023-46604, a Veeam backup server, and Kali.'
+references:
+- https://thedfirreport.com/2026/02/23/apache-activemq-exploit-leads-to-lockbit-ransomware/
+id: 715fe607-08a2-4b6e-bd25-df46e05baa0b
+date: 2026-12-16

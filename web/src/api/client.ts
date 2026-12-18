@@ -157,10 +157,18 @@ export function createTemplate(
   name: string,
   documentFiles: Record<string, string>,
   files: Record<string, string>,
+  about: { title?: string; description?: string; references?: string[] } = {},
 ): Promise<TemplateListResponse["templates"][number]> {
   return ok("/templates", {
     method: "POST",
-    body: JSON.stringify({ name, document_files: documentFiles, files }),
+    body: JSON.stringify({
+      name,
+      document_files: documentFiles,
+      files,
+      title: about.title || undefined,
+      description: about.description || undefined,
+      references: about.references?.length ? about.references : undefined,
+    }),
   });
 }
 

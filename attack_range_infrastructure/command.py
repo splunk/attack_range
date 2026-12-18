@@ -4,6 +4,7 @@ import codecs
 import os
 import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -31,7 +32,7 @@ def stream_command(
     pieces: list[str] = []
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     with subprocess.Popen(
-        command,
+        [_program(command[0]), *command[1:]],
         cwd=directory,
         env=environment,
         stdout=subprocess.PIPE,
@@ -62,6 +63,18 @@ def stream_command(
                 _stop(process)
                 returncode = process.wait()
     return subprocess.CompletedProcess(command, returncode, "".join(pieces), "")
+
+
+def _program(name: str) -> str:
+    """Prefer the program installed next to this interpreter, such as ansible-playbook in the uv venv.
+
+    A bare name is otherwise looked up on PATH, where a shim (pyenv, asdf) or another
+    install can come first and run with a different Python.
+    """
+    if os.sep in name:
+        return name
+    candidate = Path(sys.executable).parent / name
+    return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else name
 
 
 def stop_requested(log: ProvisionLog) -> bool:

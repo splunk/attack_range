@@ -1,0 +1,6 @@
+name: 'DFIR Lab: Bengal SEO'
+description: A static website on an Azure Storage account, tracked by a public Matomo server, plus Windows and Kali.
+references:
+- https://thedfirreport.com/2026/08/24/bengalseo-part-1-anatomy-of-the-operation/
+id: a05cac51-3ad1-4f46-a796-aa21d63e02c8
+date: 2026-12-16

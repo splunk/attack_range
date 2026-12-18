@@ -43,6 +43,24 @@ def test_a_long_line_does_not_stall_the_reader(tmp_path: Path) -> None:
     assert len(finished[0].stdout) == 70000
 
 
+def test_a_program_next_to_the_interpreter_beats_one_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pyenv shim earlier on PATH must not replace ansible-playbook from the uv venv."""
+    venv = tmp_path / "venv"
+    shims = tmp_path / "shims"
+    venv.mkdir()
+    shims.mkdir()
+    _script(venv / "tool", "#!/bin/sh\necho venv\n")
+    _script(shims / "tool", "#!/bin/sh\necho shim\n")
+    monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr("attack_range_infrastructure.command.sys.executable", str(venv / "python"))
+
+    result = stream_command(["tool"], tmp_path, NullProvisionLog())
+
+    assert result.stdout.strip() == "venv"
+
+
 def test_a_failed_gateway_play_is_not_retried(
     home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -54,7 +72,7 @@ def test_a_failed_gateway_play_is_not_retried(
         'echo "unreachable=0 failed=1"\n'
         "exit 2\n",
     )
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr("attack_range_infrastructure.command.sys.executable", str(tmp_path / "python"))
     monkeypatch.setattr("attack_range_infrastructure.guests.time.sleep", lambda seconds: None)
     log = _Log()
 
@@ -77,7 +95,7 @@ def test_an_unreachable_gateway_keeps_waiting_for_ssh(
         'echo "Failed to connect to the host via ssh"\n'
         "exit 3\n",
     )
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr("attack_range_infrastructure.command.sys.executable", str(tmp_path / "python"))
     monkeypatch.setattr("attack_range_infrastructure.guests.time.sleep", lambda seconds: None)
     log = _Log()
 

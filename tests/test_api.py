@@ -5,7 +5,8 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from uuid import uuid4
+from datetime import date
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
@@ -348,7 +349,14 @@ def test_a_template_is_stored_once_and_builds_a_range(
 
     created = client.post("/templates", json=body, headers=_key())
     assert created.status_code == 200
-    assert created.get_json() == {"name": "splunk-minimal", "provider": "aws", "network": "ar"}
+    summary = created.get_json()
+    info = summary.pop("info")
+    assert summary == {"name": "splunk-minimal", "provider": "aws", "network": "ar"}
+    assert info["name"] == "splunk-minimal"
+    assert info["description"] == ""
+    assert UUID(info["id"])
+    assert info["date"] == date.today().isoformat()
+    assert (home_root / "templates" / "splunk-minimal" / "template.yaml").is_file()
     stored_yaml = next((home_root / "templates" / "splunk-minimal").glob("*.yaml")).read_text()
 
     duplicate = client.post("/templates", json=body, headers=_key())
@@ -367,6 +375,8 @@ def test_a_template_is_stored_once_and_builds_a_range(
     assert any(document["kind"] == "Network" for document in detail["documents"])
     assert detail["files"] == {"note.txt": "hello"}
     assert all(name.endswith(".yaml") for name in detail["document_files"])
+    assert "template.yaml" not in detail["document_files"]
+    assert detail["info"] == info
     assert any("kind: Network\n" in text for text in detail["document_files"].values())
     assert "$PASSWORD$" in json.dumps(detail["documents"])
 
@@ -378,7 +388,35 @@ def test_a_template_is_stored_once_and_builds_a_range(
     assert client.post("/templates", json=from_files, headers=_key()).status_code == 200
     from_files_detail = client.get("/templates/splunk-files", headers=_key()).get_json()
     assert from_files_detail["files"] == {"setup.sh": "echo hi"}
-    assert len(from_files_detail["document_files"]) == len(list(SPLUNK_MINIMAL.glob("*.yaml")))
+    assert len(from_files_detail["document_files"]) == len(list(SPLUNK_MINIMAL.glob("*.yaml"))) - 1
+    shipped_info = yaml.safe_load((SPLUNK_MINIMAL / "template.yaml").read_text())
+    assert from_files_detail["info"]["name"] == shipped_info["name"]
+    assert from_files_detail["info"]["description"] == shipped_info["description"]
+    assert from_files_detail["info"]["id"] != str(shipped_info["id"])
+
+    described = client.post(
+        "/templates",
+        json={
+            **body,
+            "name": "described",
+            "title": "My lab",
+            "description": "For testing",
+            "references": ["https://example.com/report/"],
+        },
+        headers=_key(),
+    )
+    assert described.status_code == 200
+    assert described.get_json()["info"]["references"] == ["https://example.com/report/"]
+    assert "references:\n- https://example.com/report/" in (
+        home_root / "templates" / "described" / "template.yaml"
+    ).read_text()
+    bad_link = client.post(
+        "/templates", json={**body, "name": "bad-link", "references": ["ftp://x"]}, headers=_key()
+    )
+    assert bad_link.status_code == 400
+    assert "references" in bad_link.get_json()["error"]
+    assert described.get_json()["info"]["name"] == "My lab"
+    assert described.get_json()["info"]["description"] == "For testing"
 
     broken = client.post(
         "/templates", json={"name": "broken", "document_files": {"bad.yaml": "kind: [unclosed"}}, headers=_key()
@@ -394,6 +432,7 @@ def test_a_template_is_stored_once_and_builds_a_range(
     assert shipped.status_code == 200
     assert shipped.get_json()["name"] == "aws/ar_aws_splunk_minimal"
     assert shipped.get_json()["provider"] == "aws"
+    assert shipped.get_json()["info"]["name"] == shipped_info["name"]
     by_provider = client.get("/templates/aws/ar_aws_splunk_minimal", headers=_key())
     assert by_provider.status_code == 200
     assert by_provider.get_json()["network"] == "ar"

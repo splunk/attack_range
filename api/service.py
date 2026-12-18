@@ -52,6 +52,7 @@ from attack_range_infrastructure.storage import (
     UserConfig,
     UserConfigError,
 )
+from attack_range_infrastructure.storage.file_cyber_range_repository import TEMPLATE_INFO_FILE
 from attack_range_infrastructure.storage.user_config import replace_user_config
 from attack_range_infrastructure.atomic_catalog import AtomicCatalog
 from attack_range_infrastructure.simulations import SimulationError, atomics_source, parse_request, target_refusal
@@ -146,17 +147,50 @@ def create_template(
     documents: list[dict[str, Any]],
     files: dict[str, str],
     document_files: Optional[dict[str, str]] = None,
+    title: Optional[str] = None,
+    description: Optional[str] = None,
+    references: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    """Store a range template. The documents are the range config, parsed or as file text."""
-    documents = [*documents, *_documents_from_files(document_files or {})]
+    """Store a range template. The documents are the range config, parsed or as file text.
+
+    A `template.yaml` among the files gives the display name, description, and references when the request has none.
+    The stored template always gets a new id and today's date.
+    """
+    document_files = dict(document_files or {})
+    info_text = document_files.pop(TEMPLATE_INFO_FILE, None)
+    if info_text is not None:
+        given = _template_info_from_file(info_text)
+        title = title or given.get("name")
+        description = description if description is not None else given.get("description")
+        references = references if references is not None else given.get("references")
+    documents = [*documents, *_documents_from_files(document_files)]
     catalog = FileTemplateCatalog(AttackRangeHome().ensure())
     try:
-        stored = catalog.create(name, documents, files)
+        stored = catalog.create(name, documents, files, title, description, references)
     except TemplateExists as error:
         raise ApiError(str(error), 409) from error
     except TemplateError as error:
         raise ApiError(str(error), 400) from error
     return _template_summary(stored)
+
+
+def _template_info_from_file(text: str) -> dict[str, Any]:
+    """The name, description, and references of an uploaded template.yaml. Its id and date are replaced on save."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise ApiError(f"{TEMPLATE_INFO_FILE}: {_yaml_problem(error)}", 400) from error
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ApiError(f"{TEMPLATE_INFO_FILE}: expected name, description, id, and date", 400)
+    found: dict[str, Any] = {key: str(data[key]) for key in ("name", "description") if data.get(key) is not None}
+    links = data.get("references")
+    if links is not None:
+        if not isinstance(links, list):
+            raise ApiError(f"{TEMPLATE_INFO_FILE}: references must be a list of links", 400)
+        found["references"] = [str(link) for link in links]
+    return found
 
 
 def _documents_from_files(document_files: dict[str, str]) -> list[dict[str, Any]]:
@@ -844,8 +878,13 @@ def _wireguard_config(record: RangeRecord) -> str | None:
     return path.read_text()
 
 
-def _template_summary(stored: StoredTemplate) -> dict[str, str]:
-    return {"name": stored.name, "provider": stored.provider, "network": stored.network}
+def _template_summary(stored: StoredTemplate) -> dict[str, Any]:
+    return {
+        "name": stored.name,
+        "provider": stored.provider,
+        "network": stored.network,
+        "info": stored.info.model_dump(mode="json") if stored.info else None,
+    }
 
 
 def _summary(record: RangeRecord) -> dict[str, Any]:

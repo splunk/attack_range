@@ -1,0 +1,6 @@
+name: 'DFIR Lab: Bengal SEO'
+description: A static website in a public Cloud Storage bucket, tracked by a public Matomo server, plus Windows and Kali.
+references:
+- https://thedfirreport.com/2026/08/24/bengalseo-part-1-anatomy-of-the-operation/
+id: 3d4fbafc-3046-431c-91c2-bc84050ac6c8
+date: 2026-12-16

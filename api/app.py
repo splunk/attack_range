@@ -184,7 +184,15 @@ def _routes() -> APIBlueprint:
         as `documents`, or as file text in `document_files`.
         Pass the name as `template` when building a range.
         """
-        return create_template(body.name, body.documents, body.files, body.document_files)
+        return create_template(
+            body.name,
+            body.documents,
+            body.files,
+            body.document_files,
+            body.title,
+            body.description,
+            body.references,
+        )
 
     @api.get("/templates", summary="List templates", tags=[_TEMPLATES],
              responses={"200": TemplateListResponse})

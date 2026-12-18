@@ -1,0 +1,4 @@
+name: Cisco Secure Firewall Lab
+description: 'Cisco Secure Firewall: a Management Center (FMCv) and a Threat Defense (FTDv) between an outside and an inside segment, with their events sent to Splunk over syslog.'
+id: 5f5e6566-7c22-47ee-8412-b269fb99ab6f
+date: 2026-12-02
