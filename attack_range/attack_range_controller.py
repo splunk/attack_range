@@ -369,9 +369,15 @@ class AttackRangeController:
         # Update status to build_lab
         self.config_manager.update_status("build_lab")
 
-        # Get router public IP if not provided
+        # Get router public IP if not provided. Prefer the IP saved in the config during the VPN
+        # phase: the API container's Terraform working directory (backend.tf, .terraform/) does not
+        # survive a container rebuild, so `terraform output` can fail on a retry.
         if not router_public_ip:
-            router_public_ip = self.terraform_manager.get_output("router_public_ip")
+            router_public_ip = self.config.get("general", {}).get("router_public_ip")
+            if router_public_ip:
+                self.logger.info(f"Using router public IP from config: {router_public_ip}")
+            else:
+                router_public_ip = self.terraform_manager.get_output("router_public_ip")
             if not router_public_ip:
                 self.config_manager.update_status("error", error="Failed to get router public IP from terraform output", error_phase="build_lab")
                 self.logger.error("Failed to get router public IP from terraform output")

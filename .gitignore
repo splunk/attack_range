@@ -9,6 +9,9 @@ terraform/ansible/vpn.yaml
 terraform/ansible/vpn_config.yaml
 # Galaxy-installed roles
 terraform/ansible/roles/*
+# Bundled roles shipped with the repo
+!terraform/ansible/roles/kali_bootstrap/
+!terraform/ansible/roles/kali_pentestgpt/
 terraform/ansible/artifacts/*
 terraform/ansible/env/*
 vagrant/*vars.json
@@ -214,3 +217,6 @@ venv.bak/
 #state directories
 terraform/state/*
 !terraform/state/state.md
+
+# Local Docker Compose overrides (copy from docker/docker-compose.override.example.yml)
+docker/docker-compose.override.yml

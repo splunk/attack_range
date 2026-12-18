@@ -1,0 +1,23 @@
+---
+# Kali apt repository and signing key.
+kali_bootstrap_mirror: http://http.kali.org/kali
+kali_bootstrap_suite: kali-rolling
+kali_bootstrap_components: main contrib non-free non-free-firmware
+kali_bootstrap_keyring_url: https://archive.kali.org/archive-keyring.gpg
+kali_bootstrap_keyring_path: /usr/share/keyrings/kali-archive-keyring.gpg
+
+# Kali metapackages installed after the dist-upgrade.
+# kali-linux-headless matches the tool set of Kali's own cloud images.
+# Use [kali-linux-core] for a faster, minimal build or [kali-linux-default] for the full desktop tool set.
+kali_bootstrap_metapackages:
+  - kali-linux-headless
+
+# Conversion bookkeeping.
+kali_bootstrap_marker: /etc/kali_bootstrap_done
+kali_bootstrap_log: /var/log/kali_bootstrap.log
+kali_bootstrap_tmpdir: /var/tmp/kali_bootstrap
+
+# Long-running apt steps run asynchronously so SSH restarts during the upgrade don't break the play.
+kali_bootstrap_apt_timeout: 5400
+kali_bootstrap_apt_lock_timeout: 900
+kali_bootstrap_reboot_timeout: 900

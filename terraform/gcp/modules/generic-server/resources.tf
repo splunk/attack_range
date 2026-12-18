@@ -59,6 +59,16 @@ resource "google_compute_instance" "this" {
     server_name     = var.server_name
   }
 
+  # Attach a service account only when one is provided (e.g. the Kali host that reads the
+  # Anthropic API key from Secret Manager). cloud-platform scope lets IAM govern what it can reach.
+  dynamic "service_account" {
+    for_each = var.service_account_email != null ? [1] : []
+    content {
+      email  = var.service_account_email
+      scopes = ["cloud-platform"]
+    }
+  }
+
   allow_stopping_for_update = true
 }
 
