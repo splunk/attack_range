@@ -157,6 +157,69 @@ Search in Splunk:
 - Audit logs: `index=syslog sourcetype=cisco:fmc:audit`
 - Firewall events: `index=syslog sourcetype=cisco:ftd:syslog`
 
+## PentestGPT agent with Secret Manager
+
+The `kali_pentestgpt` role (used by `gcp/splunk_windows_kali_pentestgpt_gcp`) installs the
+[PentestGPT](https://github.com/GreyDGL/PentestGPT) autonomous agent on the Kali host. The agent
+drives the Claude Code CLI with an Anthropic API key held in **GCP Secret Manager**. The key is
+pulled at run time via the VM's service account, so it never lands in the repo, the range config,
+the build log, or the Kali disk.
+
+### One-time setup (per GCP project)
+
+Run these once. They need the Secret Manager Admin and Service Account Admin roles (or Owner),
+and permission to set IAM policy. Put the API key in a file first so it never enters your shell
+history:
+
+```bash
+PROJECT=your-project-id
+SA=kali-agent
+
+# 1. Enable the Secret Manager API
+gcloud services enable secretmanager.googleapis.com --project "$PROJECT"
+
+# 2. Create the secret from a key file, then remove the file
+printf '%s' 'sk-ant-...' > /tmp/anthropic-key   # or write it with an editor
+gcloud secrets create anthropic-api-key --project "$PROJECT"   --replication-policy=automatic --data-file=/tmp/anthropic-key
+shred -u /tmp/anthropic-key                      # rm on macOS
+
+# 3. Create the service account for the Kali host
+gcloud iam service-accounts create "$SA" --project "$PROJECT"   --display-name "Attack Range Kali agent"
+
+# 4. Let that service account read the secret
+gcloud secrets add-iam-policy-binding anthropic-api-key --project "$PROJECT"   --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com"   --role=roles/secretmanager.secretAccessor
+
+# 5. Let your deploy identity attach the service account to instances
+gcloud iam service-accounts add-iam-policy-binding   "${SA}@${PROJECT}.iam.gserviceaccount.com" --project "$PROJECT"   --member="user:YOU@example.com" --role=roles/iam.serviceAccountUser
+```
+
+Then set the service account email on the Kali host in the template:
+
+```yaml
+- name: kali
+  service_account_email: kali-agent@your-project-id.iam.gserviceaccount.com
+```
+
+To rotate the key later, add a new version and the launcher picks it up on the next run (it reads
+the `latest` version):
+
+```bash
+printf '%s' 'sk-ant-NEW' > /tmp/anthropic-key
+gcloud secrets versions add anthropic-api-key --project "$PROJECT" --data-file=/tmp/anthropic-key
+shred -u /tmp/anthropic-key
+```
+
+### Running the agent
+
+SSH to the Kali host and run the launcher against a lab target:
+
+```bash
+pentestgpt-run 10.0.2.11 "Assess the Windows host for exploitable vulnerabilities."
+```
+
+The agent runs real tools against the target and spends Anthropic API credits, so use a dedicated
+key with a spend limit set in the Anthropic console, and point it only at hosts in the range.
+
 ## Summary
 
 - **Templates** define which Ansible roles run on which servers via the **roles** list under each server in `attack_range`.

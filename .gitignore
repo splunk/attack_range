@@ -11,6 +11,7 @@ terraform/ansible/vpn_config.yaml
 terraform/ansible/roles/*
 # Bundled roles shipped with the repo
 !terraform/ansible/roles/kali_bootstrap/
+!terraform/ansible/roles/kali_pentestgpt/
 terraform/ansible/artifacts/*
 terraform/ansible/env/*
 vagrant/*vars.json

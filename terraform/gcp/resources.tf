@@ -344,4 +344,5 @@ module "attack_range_servers" {
   zeek_packet_mirror_policy_id   = local.zeek_server_enabled ? module.zeek_server.packet_mirror_policy_id : null
   zeek_priority                  = try(local.packet_mirror_priorities[each.value.name], null)
   user_name                      = try(each.value.user_name, null)
+  service_account_email          = try(each.value.service_account_email, null)
 }
