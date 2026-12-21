@@ -22,9 +22,13 @@ resource "google_compute_instance" "zeek_sensor" {
 
   boot_disk {
     initialize_params {
-      image = var.image_self_link
-      size  = var.root_volume_size
-      type  = "pd-balanced"
+      image  = var.image_self_link
+      size   = var.root_volume_size
+      type   = "pd-balanced"
+      labels = {
+        attack_range_id = replace(var.attack_range_id, "-", "_")
+        server_name     = var.server_name
+      }
     }
   }
 

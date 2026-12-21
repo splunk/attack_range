@@ -15,7 +15,9 @@ resource "azurerm_network_interface" "this" {
   }
 
   tags = {
-    Name = "ar-${var.server_name}-nic-${var.attack_range_id}"
+    Name            = "ar-${var.server_name}-nic-${var.attack_range_id}"
+    server_name     = var.server_name
+    attack_range_id = var.attack_range_id
   }
 }
 
@@ -51,7 +53,9 @@ resource "azurerm_linux_virtual_machine" "this" {
   }
 
   tags = {
-    Name = "ar-${var.server_name}-${var.attack_range_id}"
+    Name            = "ar-${var.server_name}-${var.attack_range_id}"
+    server_name     = var.server_name
+    attack_range_id = var.attack_range_id
   }
 }
 
@@ -109,7 +113,9 @@ resource "azurerm_virtual_machine" "windows" {
   }
 
   tags = {
-    Name = "ar-${var.server_name}-${var.attack_range_id}"
+    Name            = "ar-${var.server_name}-${var.attack_range_id}"
+    server_name     = var.server_name
+    attack_range_id = var.attack_range_id
   }
 }
 

@@ -117,9 +117,16 @@ resource "aws_instance" "this" {
     volume_size           = var.root_volume_size
     delete_on_termination = var.root_volume_delete_on_termination
     encrypted             = var.root_volume_encrypted
+    tags = {
+      Name            = "ar-${var.server_name}-${var.attack_range_id}"
+      server_name     = var.server_name
+      attack_range_id = var.attack_range_id
+    }
   }
 
   tags = {
-    Name = "ar-${var.server_name}-${var.attack_range_id}"
+    Name            = "ar-${var.server_name}-${var.attack_range_id}"
+    server_name     = var.server_name
+    attack_range_id = var.attack_range_id
   }
 }

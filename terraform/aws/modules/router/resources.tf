@@ -36,13 +36,20 @@ resource "aws_instance" "router" {
   associate_public_ip_address = true
 
   root_block_device {
-    volume_type = "gp3"
-    volume_size = "30"
+    volume_type           = "gp3"
+    volume_size           = "30"
     delete_on_termination = "true"
-    encrypted  = "true"
+    encrypted             = "true"
+    tags = {
+      Name            = "ar-router-${var.attack_range_id}"
+      server_name     = "router"
+      attack_range_id = var.attack_range_id
+    }
   }
 
   tags = {
-    Name = "ar-router-${var.attack_range_id}"
+    Name            = "ar-router-${var.attack_range_id}"
+    server_name     = "router"
+    attack_range_id = var.attack_range_id
   }
 }
