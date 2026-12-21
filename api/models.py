@@ -656,6 +656,10 @@ class RangeDetail(RangeSummary):
     file_contents: dict[str, str] = Field(
         default_factory=dict, description="Text of each config file in `files`, keyed by its name"
     )
+    documents: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="The YAML documents in the range's config files, as written. Files that do not parse are left out",
+    )
     documents_error: str | None = None
     wireguard_config: str | None = Field(
         None, description="WireGuard client configuration. Present once the range is waiting for the VPN"

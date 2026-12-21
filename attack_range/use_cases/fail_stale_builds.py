@@ -12,7 +12,7 @@ from attack_range.application.range_store import RangeStore
 from attack_range.domain.entities.range_record import RangeRecord
 from attack_range.domain.value_objects.range_state import RangeState
 
-BUILDING_LIMIT = timedelta(minutes=90)
+BUILDING_LIMIT = timedelta(minutes=120)
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ def _now() -> datetime:
 
 
 def building_started(record: RangeRecord) -> datetime | None:
-    """When the range last entered building. A later visit starts the 90 minutes again."""
+    """When the range last entered building. A later visit starts the 120 minutes again."""
     started = None
     for change in record.history:
         if change.state is RangeState.BUILDING:
@@ -49,7 +49,7 @@ def building_started(record: RangeRecord) -> datetime | None:
 
 @define
 class FailStaleBuilds:
-    """Move a range to build_failed once it has been building for longer than 90 minutes."""
+    """Move a range to build_failed once it has been building for longer than 120 minutes."""
 
     _output_boundary: FailStaleBuildsOutputBoundary
     _store: RangeStore
@@ -68,7 +68,7 @@ class FailStaleBuilds:
             started = building_started(record)
             if started is None or now - started <= BUILDING_LIMIT:
                 continue
-            record = record.transition(RangeState.BUILD_FAILED, "building for longer than 90 minutes")
+            record = record.transition(RangeState.BUILD_FAILED, "building for longer than 120 minutes")
             self._store.update(record)
             failed.append(record)
         self._output_boundary.present(FailStaleBuildsOutputDto(failed=failed))

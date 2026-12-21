@@ -912,6 +912,7 @@ def _detail(got: GetRangeOutputDto) -> dict[str, Any]:
     detail["history"] = data["history"]
     detail["files"] = _files(got.files)
     detail["file_contents"] = _file_contents(got.files)
+    detail["documents"] = _readable_documents(detail["file_contents"])
     detail["documents_error"] = got.documents_error
     detail["wireguard_config"] = _wireguard_config(got.record)
     detail["shares"] = [
@@ -1113,6 +1114,27 @@ def _file_contents(paths: tuple[Path, ...]) -> dict[str, str]:
         except (OSError, UnicodeDecodeError):
             continue
     return contents
+
+
+def _readable_documents(contents: dict[str, str]) -> list[dict[str, Any]]:
+    """The YAML documents among the range's config files, for the diagram.
+
+    Unlike `_documents_from_files`, this never fails: a file that does not parse is
+    left out, so a range whose documents are broken still shows what can be read.
+    """
+    documents: list[dict[str, Any]] = []
+    for name, text in contents.items():
+        if not name.lower().endswith(_DOCUMENT_SUFFIXES):
+            continue
+        try:
+            loaded = [item for item in yaml.safe_load_all(text) if item is not None]
+        except yaml.YAMLError:
+            continue
+        for value in loaded:
+            for item in value if isinstance(value, list) else [value]:
+                if isinstance(item, dict):
+                    documents.append(item)
+    return documents
 
 
 def _image(image: PublishedImage) -> dict[str, str]:

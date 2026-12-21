@@ -2,7 +2,7 @@
 
 - name: Change dns server to domain controller
   win_dns_client:
-    adapter_names: "{{ ansible_interfaces.0.connection_name }}"
+    adapter_names: "{{ ansible_facts.interfaces[0].connection_name }}"
     ipv4_addresses: "{{ ar_domain_join_domain_controller_ip }}"
   register: _domain_join_dns
 

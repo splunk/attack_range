@@ -44,12 +44,12 @@ None.
 
 - **For Linux (Ubuntu)**:
   - PowerShell Core (`pwsh`) must be installed
-  - System must be running Ubuntu (detected via `ansible_distribution`)
+  - System must be running Ubuntu (detected via `ansible_facts.distribution`)
   - Requires `become: true` privileges
 
 - **For Windows**:
   - PowerShell 5.1 or later
-  - System must be running Windows (detected via `ansible_distribution`)
+  - System must be running Windows (detected via `ansible_facts.distribution`)
   - Requires WinRM connectivity
 
 ## Example Playbook

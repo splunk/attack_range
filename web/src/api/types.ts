@@ -90,6 +90,8 @@ export type RangeDetail = RangeSummary & {
   files: string[];
   /** Text of each config file in `files`, keyed by its name. */
   file_contents: Record<string, string>;
+  /** The YAML documents in the config files; files that do not parse are left out. Missing from older APIs. */
+  documents?: Record<string, unknown>[];
   documents_error: string | null;
   wireguard_config: string | null;
   /** People the range is shared with. Missing from older APIs. */

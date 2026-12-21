@@ -48,7 +48,7 @@
     path: "/root/AtomicRedTeam/atomics/{{ atomic_technique }}"
     state: directory
     mode: "0755"
-  when: ansible_distribution == "Ubuntu"
+  when: ansible_facts.distribution == "Ubuntu"
 
 - name: Deploy custom atomic YAML from path (Linux)
   become: true
@@ -57,7 +57,7 @@
     dest: "/root/AtomicRedTeam/atomics/{{ atomic_technique }}/{{ atomic_technique }}.yaml"
     mode: "0644"
   when:
-    - ansible_distribution == "Ubuntu"
+    - ansible_facts.distribution == "Ubuntu"
     - atomic_file_item.path is defined
     - atomic_file_item.path | length > 0
     - atomic_file_item.content is not defined or atomic_file_item.content | length == 0
@@ -69,7 +69,7 @@
     dest: "/root/AtomicRedTeam/atomics/{{ atomic_technique }}/{{ atomic_technique }}.yaml"
     mode: "0644"
   when:
-    - ansible_distribution == "Ubuntu"
+    - ansible_facts.distribution == "Ubuntu"
     - atomic_file_item.content is defined
     - atomic_file_item.content | length > 0
 
@@ -77,14 +77,14 @@
   win_file:
     path: "C:\\AtomicRedTeam\\atomics\\{{ atomic_technique }}"
     state: directory
-  when: ansible_distribution is match "Microsoft Windows"
+  when: ansible_facts.distribution is match "Microsoft Windows"
 
 - name: Deploy custom atomic YAML from path (Windows)
   win_copy:
     src: "{{ atomic_file_item.path }}"
     dest: "C:\\AtomicRedTeam\\atomics\\{{ atomic_technique }}\\{{ atomic_technique }}.yaml"
   when:
-    - ansible_distribution is match "Microsoft Windows"
+    - ansible_facts.distribution is match "Microsoft Windows"
     - atomic_file_item.path is defined
     - atomic_file_item.path | length > 0
     - atomic_file_item.content is not defined or atomic_file_item.content | length == 0
@@ -94,7 +94,7 @@
     content: "{{ atomic_file_item.content }}"
     dest: "C:\\AtomicRedTeam\\atomics\\{{ atomic_technique }}\\{{ atomic_technique }}.yaml"
   when:
-    - ansible_distribution is match "Microsoft Windows"
+    - ansible_facts.distribution is match "Microsoft Windows"
     - atomic_file_item.content is defined
     - atomic_file_item.content | length > 0
 
@@ -105,7 +105,7 @@
     dest: "/root/AtomicRedTeam/atomics/{{ atomic_technique }}/src/"
     mode: preserve
   when:
-    - ansible_distribution == "Ubuntu"
+    - ansible_facts.distribution == "Ubuntu"
     - atomic_file_item.src_dir is defined
     - atomic_file_item.src_dir | length > 0
 
@@ -114,7 +114,7 @@
     src: "{{ atomic_file_item.src_dir }}/"
     dest: "C:\\AtomicRedTeam\\atomics\\{{ atomic_technique }}\\src\\"
   when:
-    - ansible_distribution is match "Microsoft Windows"
+    - ansible_facts.distribution is match "Microsoft Windows"
     - atomic_file_item.src_dir is defined
     - atomic_file_item.src_dir | length > 0
 
@@ -135,7 +135,7 @@
     state: directory
     mode: "0755"
   when:
-    - ansible_distribution == "Ubuntu"
+    - ansible_facts.distribution == "Ubuntu"
     - atomic_file_item.src_files is defined
     - atomic_file_item.src_files | length > 0
 
@@ -147,7 +147,7 @@
     mode: "0644"
   loop: "{{ atomic_file_item.src_files | default([]) }}"
   when:
-    - ansible_distribution == "Ubuntu"
+    - ansible_facts.distribution == "Ubuntu"
     - atomic_file_item.src_files is defined
     - atomic_file_item.src_files | length > 0
 
@@ -159,7 +159,7 @@
     mode: "0644"
   loop: "{{ atomic_file_item.src_files | default([]) }}"
   when:
-    - ansible_distribution == "Ubuntu"
+    - ansible_facts.distribution == "Ubuntu"
     - atomic_file_item.src_files is defined
     - atomic_file_item.src_files | length > 0
 
@@ -168,7 +168,7 @@
     path: "C:\\AtomicRedTeam\\atomics\\{{ atomic_technique }}\\src"
     state: directory
   when:
-    - ansible_distribution is match "Microsoft Windows"
+    - ansible_facts.distribution is match "Microsoft Windows"
     - atomic_file_item.src_files is defined
     - atomic_file_item.src_files | length > 0
 
@@ -180,7 +180,7 @@
     mode: "0644"
   loop: "{{ atomic_file_item.src_files | default([]) }}"
   when:
-    - ansible_distribution is match "Microsoft Windows"
+    - ansible_facts.distribution is match "Microsoft Windows"
     - atomic_file_item.src_files is defined
     - atomic_file_item.src_files | length > 0
 
@@ -190,7 +190,7 @@
     dest: "C:\\AtomicRedTeam\\atomics\\{{ atomic_technique }}\\src\\{{ item.name }}"
   loop: "{{ atomic_file_item.src_files | default([]) }}"
   when:
-    - ansible_distribution is match "Microsoft Windows"
+    - ansible_facts.distribution is match "Microsoft Windows"
     - atomic_file_item.src_files is defined
     - atomic_file_item.src_files | length > 0
 

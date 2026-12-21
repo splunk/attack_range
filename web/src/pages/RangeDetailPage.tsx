@@ -17,7 +17,7 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 
 import { continueRange, destroyRange, getRange, listRangeLogs, readRangeLog, stopRange, ApiError } from "@/api/client";
@@ -31,6 +31,7 @@ import { ExportSection } from "@/components/ranges/ExportSection";
 import { ProvisioningSection } from "@/components/ranges/ProvisioningSection";
 import { SharesSection } from "@/components/ranges/SharesSection";
 import { UpdateRangeDialog } from "@/components/ranges/UpdateRangeDialog";
+import { TemplateDiagram } from "@/components/templates/TemplateDiagram";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { CopyButton, CopyText } from "@/components/ui/CopyButton";
@@ -48,8 +49,9 @@ import { cn } from "@/lib/cn";
 import { formatRelative, formatWhen } from "@/lib/format";
 import { ANYWHERE } from "@/lib/perimeter";
 import { chartColor, isPollingState, stateLabel } from "@/lib/states";
+import { readTemplate } from "@/lib/templateModel";
 
-type TabId = "overview" | "simulation" | "export" | "provisioning" | "activity" | "configuration";
+type TabId = "overview" | "diagram" | "simulation" | "export" | "provisioning" | "activity" | "configuration";
 
 const DOT_COLOR: Record<string, string> = {
   slate: "bg-slate-400",
@@ -77,6 +79,12 @@ export function RangeDetailPage() {
   const listLogs = useCallback(() => listRangeLogs(rangeId), [rangeId]);
   const readLog = useCallback((logId: string, offset: number) => readRangeLog(rangeId, logId, offset), [rangeId]);
   const simulations = useSimulations(rangeId);
+  // The range is polled; redraw the diagram only when its documents change.
+  const documentsKey = JSON.stringify(range?.documents ?? []);
+  const model = useMemo(
+    () => readTemplate({ documents: JSON.parse(documentsKey) as Record<string, unknown>[] }),
+    [documentsKey],
+  );
 
   /** Show the log of a command that just started. */
   function follow(logId?: string | null) {
@@ -307,6 +315,7 @@ export function RangeDetailPage() {
       <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
         <TabList>
           <Tab value="overview">Overview</Tab>
+          <Tab value="diagram">Diagram</Tab>
           <Tab value="simulation">
             Adversary Simulation
             {simulations.running > 0 ? (
@@ -436,6 +445,16 @@ export function RangeDetailPage() {
             </div>
             <HistoryCard history={range.history} />
           </div>
+        </TabPanel>
+
+        <TabPanel value="diagram">
+          {model.networks.length === 0 && model.servers.length === 0 ? (
+            <EmptyState title="Nothing to draw">
+              {range.documents_error ?? "The range's config files have no network and no servers."}
+            </EmptyState>
+          ) : (
+            <TemplateDiagram model={model} title={range.name} />
+          )}
         </TabPanel>
 
         <TabPanel value="configuration">

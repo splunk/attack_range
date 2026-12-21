@@ -66,7 +66,7 @@ Each range has:
 
 Rules worth knowing:
 
-- A range that has been `building` for more than 90 minutes is marked `build_failed` the next time a command looks at it.
+- A range that has been `building` for more than 120 minutes is marked `build_failed` the next time a command looks at it.
 - A range that is `building` can be destroyed only with `destroy --force`. That stops its Terraform, Ansible, and SSH processes first. Use the same option for a range stuck in `destroying`, for example after the API container restarted.
 - `stop` ends whatever runs for a range without removing anything. See [`stop`](cli.md#stop).
 - `range.yaml` records every state change with its time and error. `get` and the web console show this history.

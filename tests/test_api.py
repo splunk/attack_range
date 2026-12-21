@@ -462,6 +462,20 @@ def test_a_template_is_stored_once_and_builds_a_range(
     assert detail["files"]
     assert set(detail["file_contents"]) == set(detail["files"])
     assert "splunk" in detail["file_contents"]["splunk.server.yaml"]
+    kinds = {(document["kind"], document["metadata"]["name"]) for document in detail["documents"]}
+    assert {("Network", "ar"), ("Server", "splunk")} <= kinds
+
+
+def test_documents_that_do_not_parse_are_left_out() -> None:
+    from api.service import _readable_documents
+
+    documents = _readable_documents({
+        "ar.network.yaml": "apiVersion: v0.1\nkind: Network\nmetadata: {name: ar}\nspec: {}\n",
+        "broken.server.yaml": "kind: Server\n  metadata: [\n",
+        "user_data/win.ps1": "Write-Host hello",
+    })
+
+    assert [document["kind"] for document in documents] == ["Network"]
 
 
 def test_a_build_waits_for_wireguard_and_continues(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:

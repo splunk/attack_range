@@ -44,19 +44,19 @@ def run(store: InMemoryRangeStore) -> FailStaleBuildsOutputDto:
     return boundary.presented
 
 
-def test_a_range_building_longer_than_90_minutes_fails() -> None:
+def test_a_range_building_longer_than_120_minutes_fails() -> None:
     store = InMemoryRangeStore()
-    stale = building_since(91)
-    fresh = building_since(90)
+    stale = building_since(121)
+    fresh = building_since(120)
     store.create(stale)
     store.create(fresh)
 
     presented = run(store)
 
-    assert BUILDING_LIMIT == timedelta(minutes=90)
+    assert BUILDING_LIMIT == timedelta(minutes=120)
     assert [record.id for record in presented.failed] == [stale.id]
     assert store.get(stale.id).state is RangeState.BUILD_FAILED
-    assert store.get(stale.id).error == "building for longer than 90 minutes"
+    assert store.get(stale.id).error == "building for longer than 120 minutes"
     assert store.get(fresh.id).state is RangeState.BUILDING
 
 

@@ -165,7 +165,7 @@ attack-range get <RANGE_ID>
 
 `get` prints the range record, the network, the servers and their addresses, the managed services, the WireGuard endpoint and shares, the config files, the result of each server's last provisioning, and the history of the range's states.
 
-`list`, `build`, and `destroy` also tidy up. They delete destroyed ranges that are still on disk and mark ranges that have been `building` for more than 90 minutes as `build_failed`. They say so on stderr.
+`list`, `build`, and `destroy` also tidy up. They delete destroyed ranges that are still on disk and mark ranges that have been `building` for more than 120 minutes as `build_failed`. They say so on stderr.
 
 ## init
 

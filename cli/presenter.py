@@ -258,7 +258,7 @@ class CliGetPresenter(GetRangeOutputBoundary):
 
 
 class CliFailStaleBuildsPresenter(FailStaleBuildsOutputBoundary):
-    """Mention ranges that were building for longer than 90 minutes."""
+    """Mention ranges that were building for longer than 120 minutes."""
 
     def __init__(self) -> None:
         self._err = _console(stderr=True)
@@ -269,7 +269,7 @@ class CliFailStaleBuildsPresenter(FailStaleBuildsOutputBoundary):
         for record in dto.failed:
             self._err.print(
                 f"[summary]Marked {escape(record.name)} {record.id} as build_failed "
-                "after building for longer than 90 minutes.[/]"
+                "after building for longer than 120 minutes.[/]"
             )
 
     def get_presented_value(self) -> Optional[FailStaleBuildsOutputDto]:

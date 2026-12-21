@@ -19,7 +19,7 @@
     path: /root/AtomicRedTeam/atomics
   register: art_atomics_installed_linux
   changed_when: false
-  when: ansible_distribution=="Ubuntu"
+  when: ansible_facts.distribution=="Ubuntu"
 
 - name: Check if Atomic Red Team module exists (Linux)
   become: true
@@ -27,7 +27,7 @@
     path: /root/AtomicRedTeam/invoke-atomicredteam/Invoke-AtomicRedTeam.psd1
   register: art_module_installed_linux
   changed_when: false
-  when: ansible_distribution=="Ubuntu"
+  when: ansible_facts.distribution=="Ubuntu"
 
 - name: Read the source of the installed atomics folder (Linux)
   become: true
@@ -35,7 +35,7 @@
     src: /root/AtomicRedTeam/atomics/.attack_range_source
   register: art_source_linux
   failed_when: false
-  when: ansible_distribution=="Ubuntu" and art_atomics_installed_linux.stat.exists | default(false)
+  when: ansible_facts.distribution=="Ubuntu" and art_atomics_installed_linux.stat.exists | default(false)
 
 - name: Decide what to install (Linux)
   set_fact:
@@ -43,10 +43,10 @@
     art_needs_atomics_linux: >-
       {{ not (art_atomics_installed_linux.stat.exists | default(false))
          or (((art_source_linux.content | b64decode | trim) if art_source_linux.content is defined else 'redcanaryco/master') != art_atomics_source) }}
-  when: ansible_distribution=="Ubuntu"
+  when: ansible_facts.distribution=="Ubuntu"
 
 - include_tasks: "install_atomic_red_team_linux.yml"
-  when: ansible_distribution=="Ubuntu" and (art_needs_module_linux | bool or art_needs_atomics_linux | bool)
+  when: ansible_facts.distribution=="Ubuntu" and (art_needs_module_linux | bool or art_needs_atomics_linux | bool)
 
 # Check and install Atomic Red Team on Windows
 - name: Check if Atomic Red Team atomics folder is already installed (Windows)
@@ -54,21 +54,21 @@
     path: C:\AtomicRedTeam\atomics
   register: art_atomics_installed_windows
   changed_when: false
-  when: ansible_distribution is match "Microsoft Windows"
+  when: ansible_facts.distribution is match "Microsoft Windows"
 
 - name: Check if Atomic Red Team module exists (Windows)
   win_stat:
     path: C:\AtomicRedTeam\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1
   register: art_module_installed_windows
   changed_when: false
-  when: ansible_distribution is match "Microsoft Windows"
+  when: ansible_facts.distribution is match "Microsoft Windows"
 
 - name: Read the source of the installed atomics folder (Windows)
   slurp:
     src: C:\AtomicRedTeam\atomics\.attack_range_source
   register: art_source_windows
   failed_when: false
-  when: ansible_distribution is match "Microsoft Windows" and art_atomics_installed_windows.stat.exists | default(false)
+  when: ansible_facts.distribution is match "Microsoft Windows" and art_atomics_installed_windows.stat.exists | default(false)
 
 - name: Decide what to install (Windows)
   set_fact:
@@ -76,10 +76,10 @@
     art_needs_atomics_windows: >-
       {{ not (art_atomics_installed_windows.stat.exists | default(false))
          or (((art_source_windows.content | b64decode | trim) if art_source_windows.content is defined else 'redcanaryco/master') != art_atomics_source) }}
-  when: ansible_distribution is match "Microsoft Windows"
+  when: ansible_facts.distribution is match "Microsoft Windows"
 
 - include_tasks: "install_atomic_red_team_win.yml"
-  when: ansible_distribution is match "Microsoft Windows" and (art_needs_module_windows | bool or art_needs_atomics_windows | bool)
+  when: ansible_facts.distribution is match "Microsoft Windows" and (art_needs_module_windows | bool or art_needs_atomics_windows | bool)
 
 - include_tasks: "stage_atomic_files.yml"
   when: ar_atomic_red_team_atomic_files | length > 0
@@ -98,11 +98,11 @@
 # Run Atomic Red Team tests
 - include_tasks: "run_art_linux.yml"
   with_items: "{{ ar_atomic_red_team_executions }}"
-  when: ansible_distribution=="Ubuntu" and ar_atomic_red_team_executions | default([]) | length > 0
+  when: ansible_facts.distribution=="Ubuntu" and ar_atomic_red_team_executions | default([]) | length > 0
 
 - include_tasks: "run_art_test_windows.yml"
   with_items: "{{ ar_atomic_red_team_executions }}"
-  when: ansible_distribution is match "Microsoft Windows" and ar_atomic_red_team_executions | default([]) | length > 0
+  when: ansible_facts.distribution is match "Microsoft Windows" and ar_atomic_red_team_executions | default([]) | length > 0
 
 - include_tasks: "report_execution_results.yml"
   when: ar_atomic_red_team_executions | default([]) | length > 0
