@@ -1,0 +1,104 @@
+general:
+  attack_range_password: changeme123!
+  cloud_provider: gcp
+  attack_range_name: ar
+  ip_whitelist: 0.0.0.0/0
+  description: GCP deployment with Splunk, a Windows endpoint, a Kali attacker box, and an ACE (Adversary Chain Engine) server running in Docker (secrets from Secret Manager)
+gcp:
+  project_id: cyberrange-37729
+  region: "us-east1"
+  zone: "us-east1-b"
+attack_range:
+- name: splunk
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-4"
+  ip_last_octet: 10
+  linux: true
+  user_name: ubuntu
+  roles:
+  - role: P4T12ICK.ludus_ar_splunk
+    vars:
+      ludus_ar_splunk_url: https://download.splunk.com/products/splunk/releases/10.2.2/linux/splunk-10.2.2-80b90d638de6-linux-amd64.tgz
+      ludus_ar_splunk_password: changeme123!
+  - role: P4T12ICK.ar_guacamole
+    vars:
+      ar_guacamole_password: changeme123!
+      ar_guacamole_servers:
+        - name: splunk
+          protocol: ssh
+          hostname: 10.0.2.10
+          port: 22
+          username: ubuntu
+          password: changeme123!
+        - name: windows_server
+          protocol: rdp
+          hostname: 10.0.2.11
+          port: 3389
+          username: Administrator
+          password: changeme123!
+        - name: kali
+          protocol: vnc
+          hostname: 10.0.2.12
+          port: 5901
+          password: s3cr3t!
+        - name: ace
+          protocol: ssh
+          hostname: 10.0.2.13
+          port: 22
+          username: ubuntu
+          password: changeme123!
+- name: win
+  image_family: "windows-2022"
+  image_project: "windows-cloud"
+  instance_type: "e2-standard-2"
+  ip_last_octet: 11
+  windows: true
+  user_name: Administrator
+  roles:
+  - role: P4T12ICK.ludus_ar_windows
+    vars:
+      ludus_ar_windows_password: changeme123!
+      ludus_ar_windows_splunk_ip: 10.0.2.10
+- name: kali
+  # GCP has no official Kali image: start from Debian 12 and convert it with the bundled kali_bootstrap role.
+  image_family: "debian-12"
+  image_project: "debian-cloud"
+  instance_type: "e2-standard-2"
+  ip_last_octet: 12
+  linux: true
+  user_name: kali
+  roles:
+  - kali_bootstrap
+  - role: P4T12ICK.ar_kali
+    vars:
+      ar_kali_password: s3cr3t!
+      ar_kali_metasploit_rpc_password: changeme123!
+- name: ace
+  # ACE (Adversary Chain Engine) in Docker Compose. Web UI http://10.0.2.13:5173 over the range VPN.
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-4"
+  ip_last_octet: 13
+  linux: true
+  user_name: ubuntu
+  # Service account that can read ACE's Anthropic key from Secret Manager.
+  # Create it once (see docs/source/ansible-roles.md) and set its full email here,
+  # e.g. kali-agent@YOUR_PROJECT.iam.gserviceaccount.com
+  service_account_email: kali-agent@cyberrange-37729.iam.gserviceaccount.com
+  roles:
+  - role: ace_server
+    vars:
+      # Copy ACE from your local checkout (docker compose mounts ~/SAR/ACE at /ace-src).
+      # The committed tree at this ref is copied; uncommitted edits are left out.
+      ace_server_local_src: /ace-src
+      ace_server_local_ref: HEAD
+      # Or leave ace_server_local_src empty and clone on the VM with a deploy key instead:
+      # ace_server_repo: git@github.com:OWNER/ACE-REPO.git
+      # ace_server_deploy_key_secret: ace-deploy-key
+      ace_server_anthropic_secret: ace-anthropic-api-key
+      ace_server_admin_email: admin@ace.range
+      ace_server_admin_password: changeme123!
+      # Leave empty to keep ACE's artefacts on the host; set (plus the R2 secrets) to use Cloudflare R2.
+      ace_server_s3_bucket: ""
+      ace_server_s3_endpoint_url: ""

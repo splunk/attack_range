@@ -12,6 +12,7 @@ terraform/ansible/roles/*
 # Bundled roles shipped with the repo
 !terraform/ansible/roles/kali_bootstrap/
 !terraform/ansible/roles/kali_pentestgpt/
+!terraform/ansible/roles/ace_server/
 terraform/ansible/artifacts/*
 terraform/ansible/env/*
 vagrant/*vars.json

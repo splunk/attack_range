@@ -1,0 +1,16 @@
+[Unit]
+Description=ACE (Adversary Chain Engine) via Docker Compose
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ ace_server_dir }}
+ExecStart=/usr/local/sbin/ace-up
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

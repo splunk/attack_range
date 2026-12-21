@@ -189,8 +189,10 @@ gcloud iam service-accounts create "$SA" --project "$PROJECT"   --display-name "
 # 4. Let that service account read the secret
 gcloud secrets add-iam-policy-binding anthropic-api-key --project "$PROJECT"   --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com"   --role=roles/secretmanager.secretAccessor
 
-# 5. Let your deploy identity attach the service account to instances
-gcloud iam service-accounts add-iam-policy-binding   "${SA}@${PROJECT}.iam.gserviceaccount.com" --project "$PROJECT"   --member="user:YOU@example.com" --role=roles/iam.serviceAccountUser
+# 5. Let your deploy identity attach the service account to instances. This is the identity
+#    Terraform runs as: your user, or the service account your ADC impersonates
+#    (gcloud auth application-default login --impersonate-service-account=DEPLOY_SA).
+gcloud iam service-accounts add-iam-policy-binding   "${SA}@${PROJECT}.iam.gserviceaccount.com" --project "$PROJECT"   --member="serviceAccount:DEPLOY_SA" --role=roles/iam.serviceAccountUser
 ```
 
 Then set the service account email on the Kali host in the template:
@@ -219,6 +221,80 @@ pentestgpt-run 10.0.2.11 "Assess the Windows host for exploitable vulnerabilitie
 
 The agent runs real tools against the target and spends Anthropic API credits, so use a dedicated
 key with a spend limit set in the Anthropic console, and point it only at hosts in the range.
+
+## ACE with Secret Manager
+
+The `ace_server` role (used by `gcp/splunk_windows_kali_ace_gcp`) runs ACE (Adversary Chain
+Engine) with Docker Compose on its own Ubuntu host (`ace`, 10.0.2.13). ACE's source is in a
+private repository and is not part of Attack Range. By default the role copies it from an ACE
+checkout on your machine: the SAR docker compose mounts `../../ACE` (an ACE clone beside
+`attack_range`, or `ACE_SRC_DIR` in `docker/.env`) read-only at `/ace-src`, and the role copies
+the committed tree at `ace_server_local_ref` to the host with `git archive`. No GitHub credentials
+reach the range. Alternatively, the host can clone the repo itself with a read-only deploy key
+(see below). The Anthropic key is pulled from Secret Manager by `/usr/local/sbin/ace-up` each time ACE starts and
+is never written to the repo, the range config, the build log, or ACE's `.env`.
+
+### One-time setup
+
+Clone ACE beside `attack_range` with your own GitHub access, then rebuild the SAR containers so
+the mount takes effect:
+
+```bash
+cd ~/SAR && gh repo clone OWNER/ACE-REPO ACE
+cd ~/SAR/attack_range/docker && docker compose up -d --build
+```
+
+Per GCP project, do the PentestGPT setup above first (Secret Manager API, the service account and
+`iam.serviceAccountUser`); the ACE host reuses that service account. ACE uses its own Anthropic
+key, separate from the PentestGPT key, so store it as `ace-anthropic-api-key`:
+
+```bash
+printf '%s' 'sk-ant-...' > /tmp/ace-key
+gcloud secrets create ace-anthropic-api-key --project "$PROJECT"   --replication-policy=automatic --data-file=/tmp/ace-key
+shred -u /tmp/ace-key                            # rm on macOS
+gcloud secrets add-iam-policy-binding ace-anthropic-api-key --project "$PROJECT"   --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com"   --role=roles/secretmanager.secretAccessor
+```
+
+#### Optional: clone on the host with a deploy key
+
+Only needed if you leave `ace_server_local_src` empty. Adding a deploy key needs admin on the
+ACE repo.
+
+```bash
+PROJECT=your-project-id
+SA=kali-agent
+REPO=OWNER/ACE-REPO
+
+# 1. Make a key pair with no passphrase, in a private temp dir
+KEYDIR=$(mktemp -d)
+ssh-keygen -t ed25519 -N '' -C attack-range-ace -f "$KEYDIR/id"
+
+# 2. Add the public half to the ACE repo as a read-only deploy key (needs admin on the repo;
+#    otherwise send id.pub to a repo admin to add under Settings > Deploy keys, write access off)
+gh repo deploy-key add "$KEYDIR/id.pub" --repo "$REPO" --title attack-range-ace
+
+# 3. Store the private half in Secret Manager, then delete the key files
+gcloud secrets create ace-deploy-key --project "$PROJECT"   --replication-policy=automatic --data-file="$KEYDIR/id"
+rm -rf "$KEYDIR"
+
+# 4. Let the service account read it
+gcloud secrets add-iam-policy-binding ace-deploy-key --project "$PROJECT"   --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com"   --role=roles/secretmanager.secretAccessor
+```
+
+Then set `ace_server_local_src: ""` and `ace_server_repo` (`git@github.com:OWNER/ACE-REPO.git`)
+on the `ace` host in the template.
+
+To use Cloudflare R2 for ACE's artefacts instead of the host's disk, store the R2 access key id
+and secret as `ace-r2-access-key-id` and `ace-r2-secret-access-key` (same commands and binding as
+above) and set `ace_server_s3_bucket` and `ace_server_s3_endpoint_url`.
+
+### Using ACE
+
+Over the range VPN, open `http://10.0.2.13:5173` and log in with `ace_server_admin_email` /
+`ace_server_admin_password` from the template. To deploy newer ACE code, commit or pull it in
+your local checkout and rerun the range's provisioning. On the host, restart ACE with
+`sudo systemctl restart ace` (this also picks up a rotated Anthropic key). Don't run a bare
+`docker compose up` in `/opt/ace`: it would recreate the backend without its key.
 
 ## Summary
 

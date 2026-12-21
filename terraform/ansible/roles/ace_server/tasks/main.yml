@@ -1,0 +1,374 @@
+---
+# Runs ACE (Adversary Chain Engine) with Docker Compose on an Ubuntu host.
+# Copies ACE from a checkout on the Ansible controller (or clones it on the VM with a deploy
+# key from Secret Manager), writes a root-only .env
+# without the Anthropic key, builds the images, and starts ACE through ace-up, which pulls
+# the key from Secret Manager at start time.
+
+- name: Check where ACE's source comes from
+  ansible.builtin.assert:
+    that: (ace_server_local_src | length > 0) or (ace_server_repo | length > 0)
+    fail_msg: >-
+      Set ace_server_local_src (an ACE checkout on the controller, e.g. /ace-src) or
+      ace_server_repo (git@github.com:OWNER/REPO.git) in the template's ace_server vars.
+
+- name: Install prerequisites
+  become: true
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - git
+      - jq
+      - openssl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: ace_server_apt_pre
+  retries: 3
+  delay: 15
+  until: ace_server_apt_pre is succeeded
+
+# --- Docker Engine + Compose plugin (Docker's apt repo) ---------------------------------
+
+- name: Create the apt keyrings directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Add Docker's apt signing key
+  become: true
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Add Docker's apt repository
+  become: true
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu {{ ansible_facts['distribution_release'] }} stable
+    filename: docker
+    state: present
+
+- name: Install Docker Engine and the Compose plugin
+  become: true
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+  register: ace_server_apt_docker
+  retries: 3
+  delay: 15
+  until: ace_server_apt_docker is succeeded
+
+- name: Start and enable Docker
+  become: true
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+# --- Secret Manager helper --------------------------------------------------------------
+
+- name: Install the ace-secret helper
+  become: true
+  ansible.builtin.template:
+    src: ace-secret.j2
+    dest: /usr/local/sbin/ace-secret
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Verify the VM can read the Anthropic key from Secret Manager
+  become: true
+  ansible.builtin.shell:
+    cmd: /usr/local/sbin/ace-secret "{{ ace_server_anthropic_secret }}" > /dev/null
+    executable: /bin/bash
+  changed_when: false
+  no_log: true
+
+# --- Source, option 1: copy the controller's ACE checkout (no credentials on the VM) -----
+
+- name: Copy ACE from the controller's checkout
+  when: ace_server_local_src | length > 0
+  block:
+    - name: Check the local ACE checkout
+      ansible.builtin.command:
+        argv: [git, -c, "safe.directory=*", -C, "{{ ace_server_local_src }}", rev-parse, "{{ ace_server_local_ref }}"]
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      register: ace_server_local_sha
+      changed_when: false
+
+    - name: Create a temp directory on the controller
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: ace-src
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      register: ace_server_local_tmp
+
+    - name: Archive the committed ACE tree on the controller
+      ansible.builtin.command:
+        argv:
+          - git
+          - -c
+          - safe.directory=*
+          - -C
+          - "{{ ace_server_local_src }}"
+          - archive
+          - --format=tar.gz
+          - -o
+          - "{{ ace_server_local_tmp.path }}/ace.tar.gz"
+          - "{{ ace_server_local_sha.stdout }}"
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      changed_when: false
+
+    - name: Create the ACE directory
+      become: true
+      ansible.builtin.file:
+        path: "{{ ace_server_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Unpack ACE on the host
+      become: true
+      ansible.builtin.unarchive:
+        src: "{{ ace_server_local_tmp.path }}/ace.tar.gz"
+        dest: "{{ ace_server_dir }}"
+        owner: root
+        group: root
+
+    - name: Record the ACE commit
+      ansible.builtin.set_fact:
+        ace_server_git_sha: "{{ ace_server_local_sha.stdout }}"
+
+  always:
+    - name: Remove the controller's temp archive
+      ansible.builtin.file:
+        path: "{{ ace_server_local_tmp.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      when: ace_server_local_tmp.path is defined
+
+# --- Source, option 2: clone on the VM with a deploy key, then remove the key -----------
+
+- name: Clone ACE with the deploy key
+  when: ace_server_local_src | length == 0
+  become: true
+  block:
+    - name: Create a private directory for the deploy key
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: ace-key
+      register: ace_server_keydir
+
+    - name: Fetch the deploy key from Secret Manager
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          umask 077
+          /usr/local/sbin/ace-secret "{{ ace_server_deploy_key_secret }}" > "{{ ace_server_keydir.path }}/id"
+          # ssh needs a trailing newline on the key
+          [ -z "$(tail -c1 "{{ ace_server_keydir.path }}/id")" ] || echo >> "{{ ace_server_keydir.path }}/id"
+        executable: /bin/bash
+      changed_when: false
+      no_log: true
+
+    - name: Clone or update the ACE repo
+      ansible.builtin.git:
+        repo: "{{ ace_server_repo }}"
+        dest: "{{ ace_server_dir }}"
+        version: "{{ ace_server_version }}"
+        key_file: "{{ ace_server_keydir.path }}/id"
+        accept_hostkey: true
+      register: ace_server_clone
+      retries: 3
+      delay: 15
+      until: ace_server_clone is succeeded
+
+    - name: Record the ACE commit
+      ansible.builtin.set_fact:
+        ace_server_git_sha: "{{ ace_server_clone.after | default('') }}"
+
+  always:
+    - name: Remove the deploy key
+      ansible.builtin.file:
+        path: "{{ ace_server_keydir.path }}"
+        state: absent
+      when: ace_server_keydir.path is defined
+
+# --- Configuration ----------------------------------------------------------------------
+
+- name: Create the ACE secrets directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/ace
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Generate JWT and Postgres secrets once
+  become: true
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl rand -hex 32 > /etc/ace/{{ item }}
+    creates: /etc/ace/{{ item }}
+  loop:
+    - jwt_secret
+    - pg_password
+
+- name: Read the generated secrets
+  become: true
+  ansible.builtin.slurp:
+    src: /etc/ace/{{ item }}
+  loop:
+    - jwt_secret
+    - pg_password
+  register: ace_server_generated
+  no_log: true
+
+- name: Write ACE's .env (no Anthropic key)
+  become: true
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ ace_server_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    ace_server_jwt_secret: "{{ ace_server_generated.results[0].content | b64decode | trim }}"
+    ace_server_pg_password: "{{ ace_server_generated.results[1].content | b64decode | trim }}"
+  no_log: true
+
+- name: Keep Postgres on loopback
+  become: true
+  ansible.builtin.template:
+    src: docker-compose.override.yml.j2
+    dest: "{{ ace_server_dir }}/docker-compose.override.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the local chain library
+  become: true
+  ansible.builtin.file:
+    path: "{{ ace_server_dir }}/chain_library"
+    state: directory
+    mode: "0755"
+
+- name: Vendor the MITRE ATT&CK STIX bundle (digest-checked by ACE's own script)
+  become: true
+  ansible.builtin.command:
+    cmd: bash backend/scripts/fetch_attack_bundle.sh
+    chdir: "{{ ace_server_dir }}"
+    creates: "{{ ace_server_dir }}/backend/data/attack/enterprise-attack-19.1.json"
+  when: ace_server_fetch_attack_bundle | bool
+  register: ace_server_attack
+  retries: 3
+  delay: 15
+  until: ace_server_attack is succeeded
+
+# --- Build and start --------------------------------------------------------------------
+
+- name: Build the ACE images (slow on first run)
+  become: true
+  ansible.builtin.command:
+    cmd: docker compose build backend frontend
+    chdir: "{{ ace_server_dir }}"
+  async: "{{ ace_server_start_timeout }}"
+  poll: 30
+  changed_when: true
+
+- name: Install the ace-up launcher
+  become: true
+  ansible.builtin.template:
+    src: ace-up.j2
+    dest: /usr/local/sbin/ace-up
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the ace systemd unit
+  become: true
+  ansible.builtin.template:
+    src: ace.service.j2
+    dest: /etc/systemd/system/ace.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable and (re)start ACE
+  become: true
+  ansible.builtin.systemd_service:
+    name: ace
+    enabled: true
+    state: restarted
+    daemon_reload: true
+
+- name: Wait for the ACE backend
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8000/healthz
+    status_code: 200
+  register: ace_server_health
+  retries: 60
+  delay: 10
+  until: ace_server_health.status == 200
+
+- name: Create the initial admin operator
+  become: true
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --profile
+      - tools
+      - run
+      - --rm
+      - seed-operator
+      - python
+      - -m
+      - scripts.seed_operator
+      - --email
+      - "{{ ace_server_admin_email }}"
+      - --password
+      - "{{ ace_server_admin_password }}"
+    chdir: "{{ ace_server_dir }}"
+  register: ace_server_seed
+  changed_when: "'Created' in ace_server_seed.stdout"
+  no_log: true
+
+- name: Wait for the ACE web UI
+  ansible.builtin.uri:
+    url: http://127.0.0.1:5173/
+    status_code: 200
+  register: ace_server_ui
+  retries: 30
+  delay: 10
+  until: ace_server_ui.status == 200

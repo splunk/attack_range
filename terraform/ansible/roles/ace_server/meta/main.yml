@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: attack_range
+  description: Run ACE (Adversary Chain Engine) in Docker, with secrets from GCP Secret Manager.
+  license: Apache License 2.0
+  min_ansible_version: "2.10"
+  galaxy_tags:
+    - ace
+    - docker
+dependencies: []
