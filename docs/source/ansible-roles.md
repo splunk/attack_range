@@ -296,6 +296,36 @@ your local checkout and rerun the range's provisioning. On the host, restart ACE
 `sudo systemctl restart ace` (this also picks up a rotated Anthropic key). Don't run a bare
 `docker compose up` in `/opt/ace`: it would recreate the backend without its key.
 
+## ARTEX with Secret Manager
+
+The `artex_server` role (used by `gcp/splunk_windows_kali_artex_gcp`) runs ARTEX, a self-hosted
+LLM-driven autonomous pentest platform, in Docker Compose on its own `artex` host (10.0.2.13).
+ARTEX is open source, so the VM clones the public repo and builds its images locally; nothing from
+it is shipped in the fork. It reuses the same offensive-tools Anthropic key as PentestGPT
+(`anthropic-api-key` in Secret Manager) -- follow the one-time
+[PentestGPT setup](#pentestgpt-agent-with-secret-manager) to create the secret and the service
+account, then attach that service account to the `artex` host (already wired in the template).
+
+The Anthropic key is never written to disk: `/usr/local/sbin/artex-up` fetches it from Secret
+Manager at start time and exports it into the `docker compose` environment only. `POSTGRES_PASSWORD`,
+`ARTEX_RUNNER_TOKEN` and `ARTEX_SECRET_KEY` are generated on the host under `/etc/artex` (root-only)
+and written into the root-only `.env`.
+
+### Using ARTEX
+
+Over the range VPN, open `http://10.0.2.13:8787`. On the first visit, `/setup` asks for a one-time
+setup token, then you choose the console password. Read the token on the host with:
+
+```bash
+sudo docker compose -f /opt/artex/docker-compose.yml logs artex | grep "Setup token"
+```
+
+The LLM provider is inferred from the key (anthropic); set the model in **System, LLM** or pin
+`artex_server_llm_model` in the template. Restart ARTEX with `sudo systemctl restart artex` (this
+also picks up a rotated key). Don't run a bare `docker compose up` in `/opt/artex`: it would recreate
+the `artex` container without its key. ARTEX runs real exploit tooling in per-task sandbox
+containers -- run it only inside the isolated range.
+
 ## Summary
 
 - **Templates** define which Ansible roles run on which servers via the **roles** list under each server in `attack_range`.

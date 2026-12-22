@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Start (or refresh) ARTEX (managed by attack_range artex_server).
+# Pulls the Anthropic key from GCP Secret Manager into this process's environment only, then
+# runs docker compose. The key is not written to .env or any file; Docker holds it in the
+# artex container's config (readable by root / the docker group).
+set -euo pipefail
+
+cd "{{ artex_server_dir }}"
+
+ANTHROPIC_API_KEY="$(/usr/local/sbin/artex-secret "{{ artex_server_anthropic_secret }}")"
+export ANTHROPIC_API_KEY
+
+# postgres, artex and artex-runner start here. artex-worker and artex-egress-proxy are
+# build-only images the runner instantiates per task, so `up` must not try to start them.
+exec docker compose up -d postgres artex artex-runner "$@"

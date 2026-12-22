@@ -13,6 +13,7 @@ terraform/ansible/roles/*
 !terraform/ansible/roles/kali_bootstrap/
 !terraform/ansible/roles/kali_pentestgpt/
 !terraform/ansible/roles/ace_server/
+!terraform/ansible/roles/artex_server/
 terraform/ansible/artifacts/*
 terraform/ansible/env/*
 vagrant/*vars.json
