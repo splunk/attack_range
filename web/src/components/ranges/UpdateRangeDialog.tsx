@@ -1,4 +1,4 @@
-import { AlertTriangle, FileCode2, FilePlus2, RotateCcw, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, FileCode2, FilePlus2, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 
 import { updateAddDocuments, updateChangeDocuments, updateRemove } from "@/api/client";
@@ -95,7 +95,7 @@ export function UpdateRangeDialog({
           </Tab>
           <Tab value="add">
             <FilePlus2 className="h-4 w-4" />
-            Add file
+            Add files
           </Tab>
           <Tab value="delete">
             <Trash2 className="h-4 w-4" />
@@ -116,10 +116,10 @@ export function UpdateRangeDialog({
         </TabPanel>
         <TabPanel value="add" className="gap-4 pt-4" keepMounted>
           {open ? (
-            <AddFile
+            <AddFiles
               existing={documents}
               pending={pending}
-              onAdd={(name, text) => void run(() => updateAddDocuments(rangeId, { [name]: text }, "terraform"))}
+              onAdd={(added) => void run(() => updateAddDocuments(rangeId, added, "terraform"))}
             />
           ) : null}
         </TabPanel>
@@ -249,74 +249,110 @@ function EditFiles({
   );
 }
 
-function AddFile({
+type Draft = { id: number; name: string; text: string };
+
+let nextDraftId = 1;
+
+function newDraft(name = "", text = ""): Draft {
+  return { id: nextDraftId++, name, text };
+}
+
+/** Why a new file's name can't be used, or null when it can. */
+function nameProblemOf(name: string, existing: string[], others: string[]): string | null {
+  if (!name) return "Give the file a name.";
+  if (name.includes("/") || name.startsWith(".")) return "Use a plain file name, without folders.";
+  if (!/\.(ya?ml|json)$/i.test(name)) return "The name must end in .yaml, .yml, or .json.";
+  if (existing.includes(name)) return "A file with this name is already in the range. Edit it instead.";
+  if (others.includes(name)) return "Another new file has this name.";
+  return null;
+}
+
+function AddFiles({
   existing,
   pending,
   onAdd,
 }: {
   existing: string[];
   pending: boolean;
-  onAdd: (name: string, text: string) => void;
+  onAdd: (documents: Record<string, string>) => void;
 }) {
-  const [name, setName] = useState("");
-  const [text, setText] = useState("");
+  const [drafts, setDrafts] = useState<Draft[]>(() => [newDraft()]);
+  const [selectedId, setSelectedId] = useState<number>(drafts[0].id);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
 
-  const trimmed = name.trim();
-  const nameProblem = !trimmed
-    ? null
-    : trimmed.includes("/") || trimmed.startsWith(".")
-      ? "Use a plain file name, without folders."
-      : !/\.(ya?ml|json)$/i.test(trimmed)
-        ? "The name must end in .yaml, .yml, or .json."
-        : existing.includes(trimmed)
-          ? "A file with this name is already in the range. Edit it instead."
-          : null;
-  const contentProblem = trimmed ? jsonProblem(trimmed, text) : null;
+  const current = drafts.find((draft) => draft.id === selectedId) ?? drafts[0];
+  const problems = new Map(
+    drafts.map((draft) => {
+      const name = draft.name.trim();
+      const others = drafts.filter((other) => other.id !== draft.id).map((other) => other.name.trim());
+      const problem =
+        nameProblemOf(name, existing, others) ??
+        (draft.text.trim() ? jsonProblem(name, draft.text) : "Add the document's contents.");
+      return [draft.id, problem];
+    }),
+  );
+  const currentName = current.name.trim();
+  const currentNameProblem = currentName
+    ? nameProblemOf(
+        currentName,
+        existing,
+        drafts.filter((draft) => draft.id !== current.id).map((draft) => draft.name.trim()),
+      )
+    : null;
+  const currentContentProblem = currentName ? jsonProblem(currentName, current.text) : null;
+  const ready = drafts.every((draft) => problems.get(draft.id) === null);
 
-  async function load(file: File | undefined) {
-    if (!file) return;
-    setText(await file.text());
-    if (!trimmed) setName(file.name);
+  function patch(id: number, change: Partial<Draft>) {
+    setDrafts((all) => all.map((draft) => (draft.id === id ? { ...draft, ...change } : draft)));
+  }
+
+  function addEmpty() {
+    const draft = newDraft();
+    setDrafts((all) => [...all, draft]);
+    setSelectedId(draft.id);
+  }
+
+  function removeDraft(id: number) {
+    const rest = drafts.filter((draft) => draft.id !== id);
+    const next = rest.length > 0 ? rest : [newDraft()];
+    setDrafts(next);
+    if (id === current.id) setSelectedId(next[0].id);
+  }
+
+  /** Each file becomes a new file in the list. An empty, unnamed file in the list is filled first. */
+  async function load(list: FileList | null | undefined) {
+    const picked = Array.from(list ?? []);
+    if (picked.length === 0) return;
+    const loaded = await Promise.all(picked.map(async (file) => ({ name: file.name, text: await file.text() })));
+    const added = loaded.map((file) => newDraft(file.name, file.text));
+    setDrafts((all) => [...all.filter((draft) => draft.name.trim() || draft.text.trim()), ...added]);
+    setSelectedId(added[0].id);
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragging(false);
-    void load(event.dataTransfer.files[0]);
+    void load(event.dataTransfer.files);
+  }
+
+  function submit() {
+    onAdd(Object.fromEntries(drafts.map((draft) => [draft.name.trim(), draft.text])));
   }
 
   return (
     <>
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="block min-w-[16rem] flex-1">
-          <span className="mb-1.5 block text-sm text-ink">File name</span>
-          <TextInput
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="my-server.server.yaml"
-            spellCheck={false}
-            aria-invalid={Boolean(nameProblem) || undefined}
-            className="font-mono"
-          />
-        </label>
-        <input
-          ref={picker}
-          type="file"
-          accept=".yaml,.yml,.json,application/json,application/yaml,text/yaml"
-          className="hidden"
-          onChange={(event) => {
-            void load(event.target.files?.[0]);
-            event.target.value = "";
-          }}
-        />
-        <Button variant="secondary" onClick={() => picker.current?.click()} disabled={pending}>
-          <Upload className="h-4 w-4" />
-          Upload file
-        </Button>
-      </div>
-      {nameProblem ? <p className="-mt-2 text-xs text-rose-300">{nameProblem}</p> : null}
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        accept=".yaml,.yml,.json,application/json,application/yaml,text/yaml"
+        className="hidden"
+        onChange={(event) => {
+          void load(event.target.files);
+          event.target.value = "";
+        }}
+      />
       <div
         onDragOver={(event) => {
           event.preventDefault();
@@ -324,31 +360,92 @@ function AddFile({
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={cn("relative rounded-md", dragging && "ring-2 ring-primary")}
+        className={cn("relative grid gap-4 rounded-md md:grid-cols-[15rem_minmax(0,1fr)]", dragging && "ring-2 ring-primary")}
       >
-        <CodeEditor
-          aria-label="Contents of the new file"
-          value={text}
-          onChange={setText}
-          placeholder={NEW_FILE_PLACEHOLDER}
-          disabled={pending}
-          invalid={Boolean(contentProblem)}
-          className="h-[24rem]"
-        />
+        <div className="flex flex-col gap-2">
+          <ul className="flex max-h-48 flex-col gap-0.5 overflow-y-auto rounded-lg border border-line bg-sidebar p-1.5 md:max-h-[24rem]">
+            {drafts.map((draft) => {
+              const active = draft.id === current.id;
+              const problem = problems.get(draft.id);
+              const label = draft.name.trim() || "Untitled";
+              return (
+                <li key={draft.id} className="group flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-current={active ? "true" : undefined}
+                    onClick={() => setSelectedId(draft.id)}
+                    title={problem ?? label}
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left",
+                      active ? "bg-primary/10 text-ink" : "text-muted hover:bg-white/5 hover:text-ink",
+                    )}
+                  >
+                    <FilePlus2 className={cn("h-3.5 w-3.5 shrink-0", active ? "text-primary" : "text-muted")} />
+                    <span className={cn("min-w-0 flex-1 truncate font-mono text-xs", !draft.name.trim() && "italic")}>
+                      {label}
+                    </span>
+                    {problem ? (
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" aria-label="incomplete" />
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${label}`}
+                    disabled={pending}
+                    onClick={() => removeDraft(draft.id)}
+                    className="rounded p-1 text-muted hover:bg-white/5 hover:text-rose-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" className="flex-1" onClick={addEmpty} disabled={pending}>
+              <Plus className="h-3.5 w-3.5" />
+              New file
+            </Button>
+            <Button size="sm" variant="secondary" className="flex-1" onClick={() => picker.current?.click()} disabled={pending}>
+              <Upload className="h-3.5 w-3.5" />
+              Upload
+            </Button>
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-col gap-2">
+          <label className="block">
+            <span className="mb-1.5 block text-sm text-ink">File name</span>
+            <TextInput
+              value={current.name}
+              onChange={(event) => patch(current.id, { name: event.target.value })}
+              placeholder="my-server.server.yaml"
+              spellCheck={false}
+              aria-invalid={Boolean(currentNameProblem) || undefined}
+              className="font-mono"
+            />
+          </label>
+          {currentNameProblem ? <p className="text-xs text-rose-300">{currentNameProblem}</p> : null}
+          <CodeEditor
+            aria-label={`Contents of ${current.name.trim() || "the new file"}`}
+            value={current.text}
+            onChange={(value) => patch(current.id, { text: value })}
+            placeholder={NEW_FILE_PLACEHOLDER}
+            disabled={pending}
+            invalid={Boolean(currentContentProblem)}
+            className="h-[20rem]"
+          />
+          {currentContentProblem ? <p className="text-xs text-rose-300">{currentContentProblem}</p> : null}
+        </div>
         {dragging ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-canvas/80 text-sm text-primary">
-            Drop a .yaml or .json file
+            Drop .yaml or .json files
           </div>
         ) : null}
       </div>
-      {contentProblem ? <p className="-mt-2 text-xs text-rose-300">{contentProblem}</p> : null}
-      <Footer hint="Paste the document, upload it, or drop a file on the editor. A document with the kind and name of one already in the range replaces it.">
-        <Button
-          disabled={pending || !trimmed || Boolean(nameProblem) || !text.trim() || Boolean(contentProblem)}
-          onClick={() => onAdd(trimmed, text)}
-        >
+      <Footer hint="Add every document the change needs, such as a Server and its ServerBinding: they are applied together in one update. Paste, upload, or drop files. A document with the kind and name of one already in the range replaces it.">
+        <Button disabled={pending || !ready} onClick={submit}>
           <FilePlus2 className="h-4 w-4" />
-          {pending ? "Adding…" : "Add file"}
+          {pending ? "Adding…" : drafts.length > 1 ? `Add ${drafts.length} files` : "Add file"}
         </Button>
       </Footer>
     </>

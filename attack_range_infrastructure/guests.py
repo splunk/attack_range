@@ -51,6 +51,9 @@ from attack_range_infrastructure.terraform.wireguard import (
 
 # The gateway may still be booting. Unreachable attempts wait this long, then count as a failure.
 SSH_WAIT = 300
+# How long a server play waits for a new guest to accept SSH. Windows guests wait for
+# their WinRM timeout instead: they enable WinRM only at the end of their first boot.
+GUEST_WAIT = 600
 RETRY_PAUSE = 10
 SSH_OPTIONS = "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"
 OUTPUTS_DIR = "outputs"
@@ -803,6 +806,23 @@ def _store_outputs_task(directory: Path, name: str) -> dict[str, object]:
     }
 
 
+def _wait_tasks(server: Server) -> list[dict[str, object]]:
+    """Wait until the guest accepts connections, then gather facts.
+
+    A guest added by `update` is provisioned as soon as Terraform creates it, while it
+    may still be booting. Without the wait, the first connection is refused.
+    """
+    winrm = server.spec.access.winrm
+    timeout = GUEST_WAIT if winrm is None else max(GUEST_WAIT, winrm.timeout_seconds)
+    return [
+        {
+            "name": "Wait for the server to accept connections",
+            "ansible.builtin.wait_for_connection": {"delay": 0, "sleep": RETRY_PAUSE, "timeout": timeout},
+        },
+        {"name": "Gather facts", "ansible.builtin.setup": {}},
+    ]
+
+
 def _write_server_play(directory: Path, servers: list[Server], addresses: dict[str, str], key: Path) -> None:
     hosts: dict[str, dict[str, object]] = {}
     children: dict[str, dict[str, dict[str, object]]] = {}
@@ -843,6 +863,9 @@ def _write_server_play(directory: Path, servers: list[Server], addresses: dict[s
             play["connection"] = "local"
             play["gather_facts"] = False
             play["become"] = False
+        else:
+            play["gather_facts"] = False
+            play["pre_tasks"] = _wait_tasks(server)
         plays.append(play)
     all_group: dict[str, object] = {"hosts": hosts}
     if children:

@@ -7,7 +7,7 @@ export const Tabs = TabsPrimitive.Root;
 
 export function TabList({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <TabsPrimitive.List className={cn("flex gap-1 overflow-x-auto border-b border-line", className)}>
+    <TabsPrimitive.List className={cn("flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_theme(colors.line)]", className)}>
       {children}
     </TabsPrimitive.List>
   );
@@ -18,7 +18,7 @@ export function Tab({ value, children }: { value: string; children: ReactNode })
     <TabsPrimitive.Trigger
       value={value}
       className={cn(
-        "-mb-px inline-flex h-10 items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-muted",
+        "inline-flex h-10 items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-muted",
         "hover:text-ink data-[state=active]:border-primary data-[state=active]:text-ink",
       )}
     >
