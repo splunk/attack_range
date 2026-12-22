@@ -60,6 +60,7 @@ const DOT_COLOR: Record<string, string> = {
   emerald: "bg-emerald-400",
   rose: "bg-rose-400",
   orange: "bg-orange-400",
+  cyan: "bg-cyan-400",
   gray: "bg-gray-500",
 };
 
@@ -175,8 +176,9 @@ export function RangeDetailPage() {
 
   const canDestroy = range.state !== "destroying" && range.state !== "destroyed";
   const canStop = range.state === "building" || range.state === "wait_for_vpn" || range.state === "destroying";
-  const canUpdate = range.state !== "building" && range.state !== "destroying" && range.state !== "destroyed";
+  const canUpdate = !["building", "simulation", "destroying", "destroyed"].includes(range.state);
   const canShare = range.state === "built" || range.state === "build_failed";
+  const canSimulate = canShare || range.state === "simulation";
   const gateway = range.outputs?.wireguard as { public_ip?: string } | undefined;
   const hasGateway = Boolean(gateway?.public_ip) && range.state !== "wait_for_vpn";
   const live = isPollingState(range.state);
@@ -286,7 +288,11 @@ export function RangeDetailPage() {
           <Loader2 className="h-4 w-4 animate-spin text-blue-300" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-ink">
-              {range.state === "destroying" ? "Destroying infrastructure" : "Building the range"}
+              {range.state === "destroying"
+                ? "Destroying infrastructure"
+                : range.state === "simulation"
+                  ? "Running an attack simulation"
+                  : "Building the range"}
             </p>
             <p className="text-xs text-muted">This page refreshes every few seconds.</p>
           </div>
@@ -399,9 +405,11 @@ export function RangeDetailPage() {
             servers={range.servers}
             simulations={simulations.simulations}
             listError={simulations.error}
-            canRun={canShare}
+            canRun={canSimulate}
             needsVpn={hasGateway}
-            onReload={simulations.reload}
+            onReload={async () => {
+              await Promise.all([simulations.reload(), reload()]);
+            }}
             onViewLog={follow}
           />
         </TabPanel>
@@ -411,7 +419,7 @@ export function RangeDetailPage() {
             rangeId={range.id}
             rangeName={range.name}
             servers={range.servers}
-            canExport={canShare}
+            canExport={canSimulate}
             needsVpn={hasGateway}
           />
         </TabPanel>

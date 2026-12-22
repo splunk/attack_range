@@ -25,10 +25,10 @@ import { cn } from "@/lib/cn";
 import { formatRelative, formatWhen } from "@/lib/format";
 import { chartColor, isPollingState, stateLabel } from "@/lib/states";
 
-const IN_PROGRESS = new Set(["created", "building", "destroying"]);
+const IN_PROGRESS = new Set(["created", "building", "simulation", "destroying"]);
 const ATTENTION = new Set(["build_failed", "destroy_failed", "wait_for_vpn"]);
 /** Order of states in the distribution bar: healthy first, then work, then problems. */
-const STATE_ORDER = ["built", "created", "building", "wait_for_vpn", "destroying", "build_failed", "destroy_failed"];
+const STATE_ORDER = ["built", "simulation", "created", "building", "wait_for_vpn", "destroying", "build_failed", "destroy_failed"];
 
 /** Fill classes for the tremor colour names used by StatusBadge. */
 const FILL: Record<string, string> = {
@@ -38,6 +38,7 @@ const FILL: Record<string, string> = {
   emerald: "bg-emerald-400",
   rose: "bg-rose-400",
   orange: "bg-orange-400",
+  cyan: "bg-cyan-400",
   gray: "bg-gray-500",
 };
 

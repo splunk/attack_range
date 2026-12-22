@@ -347,7 +347,43 @@ def test_the_api_runs_a_simulation_in_the_background(
     log = client.get(f"/ranges/{record.id}/logs/{body['log_id']}", headers=_key()).get_json()
     assert log["finished"] is True
     assert log["status"] == "succeeded"
-    assert YamlRangeStore(AttackRangeHome(home_root)).get(record.id).state is RangeState.BUILT
+    stored = YamlRangeStore(AttackRangeHome(home_root)).get(record.id)
+    assert stored.state is RangeState.BUILT
+    assert [change.state for change in stored.history][-3:] == [
+        RangeState.BUILT, RangeState.SIMULATION, RangeState.BUILT,
+    ]
+
+
+def test_a_simulation_returns_a_failed_build_to_build_failed_with_its_error(
+    client: FlaskClient, home_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = YamlRangeStore(AttackRangeHome(home_root))
+    record = _built_range(home_root, RangeState.BUILT)
+    store.update(record.transition(RangeState.BUILDING).transition(RangeState.BUILD_FAILED, "role failed on dc"))
+    _fake_play(monkeypatch, [_result()])
+
+    started = client.post(f"/ranges/{record.id}/simulations", json={"server": "win", "technique": "T1059.003"}, headers=_key())
+
+    assert started.status_code == 202, started.get_json()
+    deadline = time.monotonic() + 5
+    while store.get(record.id).state is not RangeState.BUILD_FAILED and time.monotonic() < deadline:
+        time.sleep(0.05)
+    stored = store.get(record.id)
+    assert stored.state is RangeState.BUILD_FAILED
+    assert stored.error == "role failed on dc"
+    assert RangeState.SIMULATION in [change.state for change in stored.history]
+
+
+def test_a_range_left_in_simulation_by_a_stopped_api_is_returned(client: FlaskClient, home_root: Path) -> None:
+    store = YamlRangeStore(AttackRangeHome(home_root))
+    record = _built_range(home_root)
+    store.update(record.transition(RangeState.SIMULATION))
+
+    got = client.get(f"/ranges/{record.id}", headers=_key())
+
+    assert got.status_code == 200
+    assert got.get_json()["state"] == "built"
+    assert store.get(record.id).state is RangeState.BUILT
 
 
 def test_the_api_refuses_bad_simulations(client: FlaskClient, home_root: Path) -> None:

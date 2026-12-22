@@ -19,6 +19,9 @@ spec:
       repository: https://github.com/splunk/attack_range
       revision: ar_v6
       rolePath: ansible_roles/attack_range_windows
+      collections:
+        - ansible.windows
+        - community.windows
       after:
         - fmc
       vars:

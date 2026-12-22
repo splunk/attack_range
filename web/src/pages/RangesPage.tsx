@@ -16,6 +16,7 @@ const STATES = [
   "wait_for_vpn",
   "built",
   "build_failed",
+  "simulation",
   "destroying",
   "destroy_failed",
 ];

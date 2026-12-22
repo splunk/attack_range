@@ -29,7 +29,7 @@ export function ExportSection({
   rangeId: string;
   rangeName: string;
   servers: ServerView[];
-  /** The range is built or build failed. */
+  /** The range is built, build failed, or running a simulation. */
   canExport: boolean;
   /** Splunk is reached through the WireGuard tunnel. */
   needsVpn: boolean;

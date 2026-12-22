@@ -21,6 +21,9 @@ spec:
       repository: https://github.com/splunk/attack_range
       revision: ar_v6
       rolePath: ansible_roles/attack_range_windows
+      collections:
+        - ansible.windows
+        - community.windows
       vars:
         attack_range_windows_password: $PASSWORD$
         attack_range_windows_splunk_ip: 10.0.2.10
@@ -33,6 +36,7 @@ spec:
       collections:
         - ansible.windows
         - microsoft.ad
+        - community.windows
       vars:
         ar_domain_controller_password: $PASSWORD$
         # The backup server pushes Veeam Agent over SMB and RPC.

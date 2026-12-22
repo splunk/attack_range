@@ -46,6 +46,7 @@ spec:
       collections:
         - ansible.windows
         - microsoft.ad
+        - community.windows
       vars:
         ar_domain_join_password: $PASSWORD$
         ar_domain_join_domain_controller_ip: 10.0.2.11

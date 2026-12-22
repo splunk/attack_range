@@ -346,7 +346,8 @@ def _routes() -> APIBlueprint:
         Send a MITRE ATT&CK `technique` and the `guids` of the atomic tests to run, as `GET /atomics/{technique}`
         lists them. Without `guids` every atomic test runs. `repository` and `branch` choose where the atomics
         come from, and `input_args` are passed to `Invoke-AtomicTest -InputArgs`.
-        The atomic test itself stops after 5 minutes. The range keeps its state.
+        The atomic test itself stops after 5 minutes. The range is `simulation` while any of its simulations
+        runs, then returns to `built` or `build_failed`, as it was before.
         The response is `202` with the simulation `running`. Poll `GET /ranges/{range_id}/simulations/{simulation_id}`
         for `succeeded` or `failed` and the results, or follow `log_id`.
         On AWS, Azure, and GCP the WireGuard tunnel must be up.

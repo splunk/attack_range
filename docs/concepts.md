@@ -60,6 +60,7 @@ Each range has:
 | `wait_for_vpn` | The WireGuard gateway is ready. Connect the tunnel and continue. |
 | `built` | Done. Every server's provisioning succeeded. |
 | `build_failed` | A step failed or was stopped. The infrastructure created so far stays. You can update, provision, or destroy the range. |
+| `simulation` | An Atomic Red Team simulation is running on a `built` or `build_failed` range. When the last one ends, the range returns to the state it had before. |
 | `destroying` | Terraform is removing the infrastructure. |
 | `destroy_failed` | The destroy failed or was stopped. Run `destroy` again. |
 | `destroyed` | Gone. The range folder is deleted. |
@@ -68,6 +69,7 @@ Rules worth knowing:
 
 - A range that has been `building` for more than 120 minutes is marked `build_failed` the next time a command looks at it.
 - A range that is `building` can be destroyed only with `destroy --force`. That stops its Terraform, Ansible, and SSH processes first. Use the same option for a range stuck in `destroying`, for example after the API container restarted.
+- While a range is `simulation`, more simulations can start on its other servers, but update, share, and provision wait until it returns. If the API stops during a simulation, the range returns to its earlier state on the next API request.
 - `stop` ends whatever runs for a range without removing anything. See [`stop`](cli.md#stop).
 - `range.yaml` records every state change with its time and error. `get` and the web console show this history.
 

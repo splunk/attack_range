@@ -42,6 +42,7 @@ spec:
       collections:
         - ansible.windows
         - microsoft.ad
+        - community.windows
       vars:
         ar_domain_controller_password: $PASSWORD$
         # The backup server pushes Veeam Agent over SMB and RPC.

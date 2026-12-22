@@ -99,7 +99,7 @@ export function AdversarySimulationSection({
   servers: ServerView[];
   simulations: SimulationView[] | null;
   listError: string | null;
-  /** The range is built or build failed. */
+  /** The range is built, build failed, or already running a simulation. */
   canRun: boolean;
   /** Servers are reached through the WireGuard tunnel. */
   needsVpn: boolean;

@@ -7,6 +7,9 @@ RESULTS_CALLBACK = "attack_range_results"
 CALLBACK_PLUGINS = Path(__file__).resolve().parent / "config" / "callback_plugins"
 """Folder of the callback that records the result of each role."""
 
+DEFAULT_COLLECTIONS_PATHS = "~/.ansible/collections:/usr/share/ansible/collections"
+"""Ansible's default collection search path, searched after a range's own collections."""
+
 
 def ansible_cfg(
     roles_path: Path, collections_path: Path | None = None, *, record_results: bool = False
@@ -32,7 +35,9 @@ def ansible_cfg(
         f"roles_path = {roles_path}",
     ]
     if collections_path is not None:
-        lines.append(f"collections_path = {collections_path}")
+        # The setting replaces Ansible's default search path, so keep the defaults after the
+        # range's own folder: the API image installs its collections in /usr/share/ansible.
+        lines.append(f"collections_path = {collections_path}:{DEFAULT_COLLECTIONS_PATHS}")
     if record_results:
         lines.append(f"callback_plugins = {CALLBACK_PLUGINS}")
         lines.append(f"callbacks_enabled = {RESULTS_CALLBACK}")

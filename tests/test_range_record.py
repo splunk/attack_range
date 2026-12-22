@@ -115,3 +115,39 @@ def test_round_trips_through_json() -> None:
     record = new_record().transition(RangeState.BUILDING).transition(RangeState.BUILD_FAILED, "boom")
 
     assert RangeRecord.model_validate(record.model_dump(mode="json")) == record
+
+
+def test_a_simulation_returns_to_built() -> None:
+    record = new_record().transition(RangeState.BUILDING).transition(RangeState.BUILT)
+
+    record = record.transition(RangeState.SIMULATION).end_simulation()
+
+    assert record.state is RangeState.BUILT
+    assert record.error is None
+    assert [change.state for change in record.history][-2:] == [RangeState.SIMULATION, RangeState.BUILT]
+
+
+def test_a_simulation_returns_to_build_failed_with_its_error() -> None:
+    record = new_record().transition(RangeState.BUILDING).transition(RangeState.BUILD_FAILED, "role failed")
+
+    record = record.transition(RangeState.SIMULATION)
+    assert record.error is None
+    record = record.end_simulation()
+
+    assert record.state is RangeState.BUILD_FAILED
+    assert record.error == "role failed"
+
+
+def test_only_a_range_in_simulation_can_end_one() -> None:
+    record = new_record().transition(RangeState.BUILDING).transition(RangeState.BUILT)
+
+    with pytest.raises(InvalidTransition):
+        record.end_simulation()
+    with pytest.raises(InvalidTransition):
+        new_record().transition(RangeState.SIMULATION)
+
+
+def test_a_range_in_simulation_can_be_destroyed() -> None:
+    record = new_record().transition(RangeState.BUILDING).transition(RangeState.BUILT)
+
+    assert record.transition(RangeState.SIMULATION).transition(RangeState.DESTROYING).state is RangeState.DESTROYING

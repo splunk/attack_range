@@ -78,6 +78,22 @@ class RangeRecord(BaseModel):
             history=[StateChange(state=RangeState.CREATED, at=now)],
         )
 
+    def end_simulation(self) -> "RangeRecord":
+        """Return a copy back in the state the range had before `simulation`, with its error.
+
+        Only `destroying` leaves `simulation` otherwise, so the change before the last one is
+        the state the simulation started from.
+        """
+        if self.state is not RangeState.SIMULATION:
+            raise InvalidTransition(f"range {self.id} is {self.state}, not {RangeState.SIMULATION}")
+        before = next(
+            (change for change in reversed(self.history[:-1]) if change.state is not RangeState.SIMULATION),
+            None,
+        )
+        if before is None or before.state not in (RangeState.BUILT, RangeState.BUILD_FAILED):
+            return self.transition(RangeState.BUILT)
+        return self.transition(before.state, before.message)
+
     def can_transition(self, to: RangeState) -> bool:
         return to in TRANSITIONS[self.state]
 

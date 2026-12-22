@@ -78,7 +78,7 @@ An exit code of 0 does not prove that a test worked. A PowerShell test keeps goi
 | Timed out | The test ran longer than 5 minutes |
 | Not run | Invoke-AtomicTest ran no test, for example because no test fits the server's platform |
 
-The simulation succeeds only when every test succeeds. Errors printed during cleanup are listed but do not change the outcome. Some atomics print an error on purpose, so read the errors before you rely on the outcome. **Ansible log** opens the run's full log on the Activity tab. The range keeps its state during a simulation, and a server runs one simulation at a time.
+The simulation succeeds only when every test succeeds. Errors printed during cleanup are listed but do not change the outcome. Some atomics print an error on purpose, so read the errors before you rely on the outcome. **Ansible log** opens the run's full log on the Activity tab. While a simulation runs the range is `simulation`, and the state history records it. When the last running simulation ends, the range returns to `built` or `build_failed`, as it was before. A server runs one simulation at a time, and other servers of the range can run their own meanwhile.
 
 ### Exporting events
 

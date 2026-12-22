@@ -102,6 +102,7 @@ class CommandSession:
             getattr(self.container, name).override(providers.Object(value))
         self.container.prune_factory().execute(PruneRangesInputDto())
         self.container.fail_stale_builds_factory().execute()
+        _end_finished_simulations(self.container)
 
     def user_name(self) -> str:
         config = UserConfig.load(self.container.home())
@@ -466,7 +467,48 @@ def reprovision(range_id: UUID, servers: list[str]) -> tuple[dict[str, Any], int
     return _accepted(prepared.record, log_path, "provision")
 
 
-_SIMULATABLE = frozenset({RangeState.BUILT, RangeState.BUILD_FAILED})
+_SIMULATABLE = frozenset({RangeState.BUILT, RangeState.BUILD_FAILED, RangeState.SIMULATION})
+
+_SIMULATION_STATE = threading.Lock()
+"""Guards a range's move into and out of `simulation`. Runs on several servers share the state."""
+
+
+def _start_simulation(container: Container, range_id: UUID, requested: Any, log_id: str) -> dict[str, Any]:
+    """Store the run as running and the range as `simulation`, unless it already is."""
+    store = container.range_store()
+    with _SIMULATION_STATE:
+        record = store.get(range_id)
+        if record.state not in _SIMULATABLE:
+            raise ApiError(f"range {record.id} is {record.state}. Simulations run on a built range", 409)
+        created = container.simulations().create(range_id, requested, log_id)
+        if record.state is not RangeState.SIMULATION:
+            store.update(record.transition(RangeState.SIMULATION))
+        return created
+
+
+def _end_simulation(container: Container, range_id: UUID) -> None:
+    """Return the range to its state before `simulation` once none of its runs is running.
+
+    A range that another command moved on meanwhile, such as a destroy, keeps its state.
+    """
+    store = container.range_store()
+    with _SIMULATION_STATE:
+        try:
+            record = store.get(range_id)
+        except RangeNotFound:
+            return
+        if record.state is not RangeState.SIMULATION:
+            return
+        if any(entry["status"] == "running" for entry in container.simulations().list(range_id)):
+            return
+        store.update(record.end_simulation())
+
+
+def _end_finished_simulations(container: Container) -> None:
+    """End `simulation` for ranges whose runs all stopped, for example when the API restarted."""
+    for record in container.range_store().list():
+        if record.state is RangeState.SIMULATION:
+            _end_simulation(container, record.id)
 
 
 def simulate(
@@ -480,8 +522,8 @@ def simulate(
 ) -> tuple[dict[str, Any], int]:
     """Start an Atomic Red Team run on one server of a built range.
 
-    The range keeps its state. The run writes a range log, and its record holds the results
-    once the role has finished.
+    The range is `simulation` while any of its runs is running, then returns to the state it had
+    before. The run writes a range log, and its record holds the results once the role has finished.
     """
     try:
         requested = parse_request(server, technique, guids, repository, branch, input_args)
@@ -513,10 +555,13 @@ def simulate(
     simulations = container.simulations()
     log_path = new_log(range_logs(container, record.id), "simulate")
     try:
-        created = simulations.create(record.id, requested, log_path.stem)
+        created = _start_simulation(container, record.id, requested, log_path.stem)
     except SimulationError as error:
         log_path.unlink(missing_ok=True)
         raise ApiError(str(error), error.status) from error
+    except (ApiError, RangeNotFound):
+        log_path.unlink(missing_ok=True)
+        raise
     boundary = Captured()
     outputs = dict(record.outputs)
 
@@ -529,6 +574,8 @@ def simulate(
             run_logged(container, log_path, "simulate", f"{requested.label} on {requested.server}", work, boundary)
         except BaseException:
             return
+        finally:
+            _end_simulation(container, record.id)
 
     threading.Thread(target=run, name=f"simulate-{created['id']}", daemon=True).start()
     return created, 202
