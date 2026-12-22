@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: attack_range
+  description: Run VECTR Community Edition (purple-team platform) in Docker Compose on Ubuntu.
+  license: Apache License 2.0
+  min_ansible_version: "2.10"
+  galaxy_tags:
+    - vectr
+    - docker
+    - purpleteam
+dependencies: []

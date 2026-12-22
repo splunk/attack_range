@@ -1,0 +1,214 @@
+---
+# Stands up VECTR Community Edition with Docker Compose on an Ubuntu 22.04 (amd64) host.
+# Downloads the official release zip, patches the shipped .env with a resolvable hostname and
+# host-generated secrets, then runs `docker compose up -d`. VECTR serves HTTPS only on
+# {{ vectr_server_port }} and auto-generates a self-signed cert on first boot.
+
+- name: Install prerequisites
+  become: true
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - unzip
+      - openssl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: vectr_server_apt_pre
+  retries: 3
+  delay: 15
+  until: vectr_server_apt_pre is succeeded
+
+# --- Docker Engine + Compose plugin (Docker's apt repo) ---------------------------------
+
+- name: Create the apt keyrings directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Add Docker's apt signing key
+  become: true
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Add Docker's apt repository
+  become: true
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu {{ ansible_facts['distribution_release'] }} stable
+    filename: docker
+    state: present
+
+- name: Install Docker Engine and the Compose plugin
+  become: true
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+  register: vectr_server_apt_docker
+  retries: 3
+  delay: 15
+  until: vectr_server_apt_docker is succeeded
+
+- name: Start and enable Docker
+  become: true
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+# --- Fail fast on an unsupported architecture -------------------------------------------
+
+- name: Assert the host is x86-64 (VECTR does not support ARM)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == "x86_64"
+    fail_msg: "VECTR requires an x86-64 host; this VM reports {{ ansible_facts['architecture'] }}."
+
+# --- Source: download and unpack the official release zip --------------------------------
+
+- name: Create the VECTR directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ vectr_server_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Download the VECTR Community Edition release zip
+  become: true
+  ansible.builtin.get_url:
+    url: "{{ vectr_server_release_url }}"
+    dest: "{{ vectr_server_dir }}/sra-vectr-runtime-{{ vectr_server_version }}-ce.zip"
+    mode: "0640"
+  register: vectr_server_download
+  retries: 3
+  delay: 15
+  until: vectr_server_download is succeeded
+
+- name: Unpack the release zip
+  become: true
+  ansible.builtin.unarchive:
+    src: "{{ vectr_server_dir }}/sra-vectr-runtime-{{ vectr_server_version }}-ce.zip"
+    dest: "{{ vectr_server_dir }}"
+    remote_src: true
+    creates: "{{ vectr_server_dir }}/docker-compose.yml"
+
+# --- Secrets generated once on the host -------------------------------------------------
+
+- name: Create the VECTR secrets directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/vectr
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Generate the Postgres password and the data/JWT keys once
+  become: true
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl rand -hex 32 > /etc/vectr/{{ item }}
+    creates: /etc/vectr/{{ item }}
+  loop:
+    - postgres_password
+    - data_key
+    - jws_key
+    - jwe_key
+
+- name: Read the generated secrets
+  become: true
+  ansible.builtin.slurp:
+    src: /etc/vectr/{{ item }}
+  loop:
+    - postgres_password
+    - data_key
+    - jws_key
+    - jwe_key
+  register: vectr_server_generated
+  no_log: true
+
+# --- Configuration: patch the shipped .env ----------------------------------------------
+
+# Coalesce an empty/unset hostname to the default: a bare IP breaks Caddy's internal-CA TLS, and an
+# existing range's stored config can still carry the old empty value, so never trust it to be set.
+- name: Resolve the effective VECTR hostname
+  ansible.builtin.set_fact:
+    vectr_server_effective_hostname: "{{ vectr_server_hostname | default('vectr.range.local', true) }}"
+
+- name: Make the VECTR hostname resolvable on the VM (maps to its own private IP)
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    line: "{{ ansible_default_ipv4.address }} {{ vectr_server_effective_hostname }}"
+    regexp: "\\s{{ vectr_server_effective_hostname | regex_escape }}$"
+    state: present
+
+- name: Set the non-secret .env values
+  become: true
+  ansible.builtin.lineinfile:
+    path: "{{ vectr_server_dir }}/.env"
+    regexp: "^#?\\s*{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    state: present
+  loop:
+    - { key: "VECTR_HOSTNAME", value: "{{ vectr_server_effective_hostname }}" }
+    - { key: "VECTR_PORT", value: "{{ vectr_server_port }}" }
+    - { key: "POSTGRES_USER", value: "{{ vectr_server_postgres_user }}" }
+    - { key: "POSTGRES_DB", value: "{{ vectr_server_postgres_db }}" }
+    - { key: "COMPOSE_PROJECT_NAME", value: "{{ vectr_server_compose_project }}" }
+
+- name: Set the secret .env values
+  become: true
+  ansible.builtin.lineinfile:
+    path: "{{ vectr_server_dir }}/.env"
+    regexp: "^#?\\s*{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    state: present
+  loop:
+    - { key: "POSTGRES_PASSWORD", value: "{{ vectr_server_generated.results[0].content | b64decode | trim }}" }
+    - { key: "VECTR_DATA_KEY", value: "{{ vectr_server_generated.results[1].content | b64decode | trim }}" }
+    - { key: "JWS_KEY", value: "{{ vectr_server_generated.results[2].content | b64decode | trim }}" }
+    - { key: "JWE_KEY", value: "{{ vectr_server_generated.results[3].content | b64decode | trim }}" }
+  no_log: true
+
+# --- Start -------------------------------------------------------------------------------
+
+- name: Start VECTR (first run pulls images; slow)
+  become: true
+  ansible.builtin.shell:
+    cmd: docker compose up -d
+    chdir: "{{ vectr_server_dir }}"
+    executable: /bin/bash
+  async: "{{ vectr_server_up_timeout }}"
+  poll: 30
+  changed_when: true
+
+# Check via the hostname (resolvable on the VM through /etc/hosts): Caddy's internal cert is issued
+# for the hostname, so a 127.0.0.1/IP request fails the TLS handshake even when VECTR is healthy.
+- name: Wait for the VECTR HTTPS listener
+  ansible.builtin.uri:
+    url: "https://{{ vectr_server_effective_hostname }}:{{ vectr_server_port }}/"
+    validate_certs: false
+    follow_redirects: none
+    status_code:
+      - 200
+      - 301
+      - 302
+  register: vectr_server_up
+  retries: 60
+  delay: 10
+  until: vectr_server_up.status in [200, 301, 302]
