@@ -62,3 +62,22 @@ sudo docker compose -f /opt/artex/docker-compose.yml logs artex | grep "Setup to
 
 ARTEX is offensive tooling: it runs real exploit tools and spawns sandbox containers. Run it only in
 an authorized, isolated range.
+
+## LLM key: the env config vs. profiles
+
+The Anthropic key reaches ARTEX as the `ANTHROPIC_API_KEY` env var, which backs ARTEX's **global
+LLM config**. ARTEX's precedence is **active DB profile > env**: at startup it uses the active
+(default) profile if one exists, and only falls back to the env config when **no profile is the
+default**. So:
+
+- **To use the Secret Manager key, leave the console's System -> LLM Profiles list empty.** The engine
+  then runs the global/env config. Pin the model with `artex_server_llm_model` (the template sets
+  `claude-opus-5-5`); the log line `[engine] LLM configured from env: anthropic / <model>` confirms it.
+- **Do not create a profile for the Secret Manager key.** A profile stores its *own* key; a blank-key
+  profile does **not** fall back to the env key, and because it becomes the active default it *overrides*
+  the env key -- the engine then has no usable key. (If a keyless profile is already active, it cannot be
+  deleted in the UI until another profile is active; clear `is_default` on it, or delete its
+  `llm_profiles` row, in Postgres, then restart ARTEX.)
+- Profiles are for when you deliberately want several named LLMs (e.g. multi-provider rotation); each
+  needs its own key pasted into the UI (stored encrypted in the DB with `ARTEX_SECRET_KEY`).
+

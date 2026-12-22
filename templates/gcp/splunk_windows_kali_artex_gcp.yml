@@ -97,5 +97,7 @@ attack_range:
       artex_server_gcp_project: ""
       # Pin a commit/tag for reproducible builds, e.g. a release tag.
       artex_server_version: main
-      # Set to an exact Anthropic model string, or leave empty for ARTEX's default.
-      artex_server_llm_model: ""
+      # Exact Anthropic model string for ARTEX's global LLM config (fed the Secret Manager key).
+      # Leave the console's LLM Profiles list empty to use it -- a profile needs its own key and
+      # overrides the env key. See the artex_server role README.
+      artex_server_llm_model: claude-opus-5-5
