@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attack Range — Management Dashboard</title>
+<style>
+  :root {
+    --bg:#0e1116; --panel:#171c24; --panel2:#1e2530; --line:#2a3340;
+    --txt:#e6edf3; --muted:#8b98a8; --accent:#4ea1ff; --accent2:#9b7bff;
+    --up:#3fb950; --down:#f85149; --unknown:#6e7681; --warn:#d29922; --vuln:#f0883e;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { position:sticky; top:0; z-index:5; background:rgba(14,17,22,.92);
+    backdrop-filter:blur(6px); border-bottom:1px solid var(--line);
+    padding:14px 22px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.2px; }
+  header .spacer { flex:1; }
+  .controls { display:flex; align-items:center; gap:14px; font-size:13px; color:var(--muted); }
+  .controls label { display:flex; align-items:center; gap:6px; cursor:pointer; user-select:none; }
+  button { background:var(--panel2); color:var(--txt); border:1px solid var(--line);
+    border-radius:7px; padding:6px 12px; font-size:13px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  main { padding:20px 22px 60px; max-width:1500px; margin:0 auto; }
+  .note { color:var(--muted); font-size:12px; margin:0 0 18px; padding:8px 12px;
+    background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--warn); border-radius:6px; }
+  .range { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    margin-bottom:22px; overflow:hidden; }
+  .range > .rhead { padding:14px 18px; display:flex; align-items:center; gap:14px;
+    flex-wrap:wrap; border-bottom:1px solid var(--line); background:var(--panel2); }
+  .rhead h2 { font-size:15px; margin:0; font-weight:600; }
+  .rhead .id { font-family:var(--mono); font-size:12px; color:var(--muted); }
+  .badge { font-size:11px; padding:2px 9px; border-radius:20px; border:1px solid var(--line);
+    text-transform:uppercase; letter-spacing:.4px; font-weight:600; }
+  .badge.running { color:var(--up); border-color:#1f6f31; background:#0f2515; }
+  .badge.build_lab,.badge.build_vpn,.badge.wait_for_vpn { color:var(--warn); border-color:#6b5412; background:#241d08; }
+  .badge.error,.badge.failed { color:var(--down); border-color:#6e2420; background:#2a1210; }
+  .meta { color:var(--muted); font-size:12.5px; }
+  .meta b { color:var(--txt); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:14px; padding:16px 18px; }
+  .node { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:13px 14px; }
+  .node .nhead { display:flex; align-items:baseline; gap:8px; margin-bottom:8px; }
+  .node .nname { font-weight:600; font-size:14px; }
+  .node .nip { font-family:var(--mono); font-size:12px; color:var(--accent); }
+  .node .os { font-size:11px; color:var(--muted); margin-left:auto; text-transform:uppercase; letter-spacing:.3px; }
+  .tags { display:flex; flex-wrap:wrap; gap:5px; margin:6px 0; }
+  .tag { font-size:10.5px; padding:1px 7px; border-radius:5px; background:#232b36; color:var(--muted); border:1px solid var(--line); }
+  .tag.note { color:var(--accent2); border-color:#3a2f63; }
+  .tag.zeek { color:#58c3c9; border-color:#1f4e50; }
+  .svc { display:flex; align-items:center; gap:8px; font-size:12.5px; padding:2px 0; }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; background:var(--unknown); }
+  .dot.up { background:var(--up); box-shadow:0 0 6px #3fb95066; }
+  .dot.down { background:var(--down); }
+  .svc .pname { min-width:92px; }
+  .svc .port { font-family:var(--mono); color:var(--muted); font-size:11.5px; }
+  .svc .detail { color:var(--up); font-family:var(--mono); font-size:11px; margin-left:auto; }
+  .vuln { margin-top:9px; padding-top:9px; border-top:1px dashed var(--line); }
+  .vuln .vrow { display:flex; flex-direction:column; gap:1px; margin-bottom:6px; }
+  .vuln .vlabel { color:var(--vuln); font-weight:600; font-size:12.5px; }
+  .vuln .vcve { font-family:var(--mono); font-size:11px; color:var(--warn); }
+  .vuln .vdetail { font-size:11.5px; color:var(--muted); }
+  .vuln .vver { font-family:var(--mono); font-size:11px; color:var(--txt); }
+  .panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; padding:0 18px 18px; }
+  .panel { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .panel h3 { margin:0 0 10px; font-size:12px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  td,th { text-align:left; padding:4px 8px 4px 0; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; font-size:11px; text-transform:uppercase; }
+  .secret { font-family:var(--mono); cursor:pointer; color:var(--txt); }
+  .secret.masked { color:var(--muted); letter-spacing:1px; }
+  a.link { color:var(--accent); text-decoration:none; font-family:var(--mono); font-size:12px; word-break:break-all; }
+  a.link:hover { text-decoration:underline; }
+  .token-row { display:flex; align-items:center; gap:10px; margin:5px 0; font-size:12.5px; }
+  .token-val { font-family:var(--mono); color:var(--accent2); }
+  .empty { color:var(--muted); padding:40px; text-align:center; }
+  .ts { color:var(--muted); font-size:11.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⬡ Attack Range — Management Dashboard</h1>
+  <span id="summary" class="meta"></span>
+  <span class="spacer"></span>
+  <div class="controls">
+    <label><input type="checkbox" id="revealSecrets"> Reveal secrets</label>
+    <span class="ts" id="collected"></span>
+    <button id="refresh">↻ Refresh</button>
+  </div>
+</header>
+<main>
+  <p class="note" id="connnote"></p>
+  <div id="ranges"><div class="empty">Loading…</div></div>
+</main>
+<script>
+const $ = (s,el=document)=>el.querySelector(s);
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let REVEAL = false;
+
+function dot(up){ return up===true?'up':(up===false?'down':''); }
+
+function secretCell(val){
+  if(val==null||val==='') return '<span class="muted">—</span>';
+  const v = esc(val);
+  return `<span class="secret ${REVEAL?'':'masked'}" data-secret="${v}" title="click to copy">${REVEAL?v:'••••••••'}</span>`;
+}
+
+function nodeCard(n){
+  const tags = (n.roles||[]).map(r=>`<span class="tag">${esc(r)}</span>`).join('')
+    + (n.notes||[]).map(t=>`<span class="tag ${/zeek/i.test(t)?'zeek':'note'}">${esc(t)}</span>`).join('');
+  const svcs = (n.services||[]).map(s=>`
+    <div class="svc"><span class="dot ${dot(s.up)}"></span>
+      <span class="pname">${esc(s.name)}</span><span class="port">:${esc(s.port)}</span>
+      ${s.detail?`<span class="detail">${esc(s.detail)}</span>`:''}
+    </div>`).join('');
+  const vulns = (n.vuln_profiles||[]).length ? `<div class="vuln">${n.vuln_profiles.map(v=>`
+    <div class="vrow"><span class="vlabel">⚠ ${esc(v.label)}</span>
+      <span class="vcve">${esc(v.cve)}</span>
+      <span class="vver">${esc(v.version||'')}</span>
+      <span class="vdetail">${esc(v.detail)}</span></div>`).join('')}</div>` : '';
+  return `<div class="node">
+    <div class="nhead"><span class="nname">${esc(n.name)}</span>
+      <span class="nip">${esc(n.private_ip||'')}</span>
+      <span class="os">${esc(n.os||'')} · ${esc(n.instance_type||'')}</span></div>
+    <div class="tags">${tags}</div>
+    ${svcs}${vulns}
+  </div>`;
+}
+
+function credsPanel(creds){
+  if(!creds||!creds.length) return '';
+  const rows = creds.map(c=>`<tr><td>${esc(c.service)}</td><td>${esc(c.server||'—')}</td>
+    <td>${esc(c.username||'')}</td><td>${secretCell(c.password)}</td></tr>`).join('');
+  return `<div class="panel"><h3>Credentials</h3><table>
+    <tr><th>Service</th><th>Node</th><th>User</th><th>Password</th></tr>${rows}</table></div>`;
+}
+
+function endpointsPanel(eps){
+  if(!eps||!eps.length) return '';
+  const rows = eps.map(e=>`<div class="token-row"><span class="pname">${esc(e.label)}</span>
+    <a class="link" href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.url)}</a></div>`).join('');
+  return `<div class="panel"><h3>Endpoints</h3>${rows}</div>`;
+}
+
+function tokensPanel(range){
+  if(!range.setup_tokens||!range.setup_tokens.length) return '';
+  const rows = range.setup_tokens.map(t=>`<div class="token-row" data-node="${esc(t.node)}">
+    <span class="pname">${esc(t.kind)}</span><span class="muted">(${esc(t.node)})</span>
+    <button class="fetchtok" data-rid="${esc(range.attack_range_id)}">Reveal</button>
+    <span class="token-val"></span></div>`).join('');
+  return `<div class="panel"><h3>Setup tokens (on demand)</h3>${rows}</div>`;
+}
+
+function rangeSection(r){
+  const nodes = (r.nodes||[]).map(nodeCard).join('');
+  return `<div class="range">
+    <div class="rhead">
+      <h2>${esc(r.name||'range')}</h2>
+      <span class="badge ${esc(r.status||'')}">${esc(r.status||'unknown')}</span>
+      <span class="id">${esc(r.attack_range_id||'')}</span>
+      <span class="meta">${esc(r.template||'')} · <b>${(r.nodes||[]).length}</b> nodes · <b>${r.vuln_count||0}</b> vuln profiles${r.router_public_ip?` · router <b>${esc(r.router_public_ip)}</b>`:''}</span>
+    </div>
+    <div class="grid">${nodes}</div>
+    <div class="panels">${endpointsPanel(r.endpoints)}${credsPanel(r.credentials)}${tokensPanel(r)}</div>
+  </div>`;
+}
+
+async function load(){
+  $('#ranges').innerHTML = '<div class="empty">Loading…</div>';
+  try{
+    const data = await (await fetch('/dashboard/data')).json();
+    $('#connnote').textContent = data.connectivity_note||'';
+    $('#collected').textContent = data.collected_at ? 'as of '+new Date(data.collected_at).toLocaleTimeString() : '';
+    const ranges = data.ranges||[];
+    $('#summary').innerHTML = `<b>${ranges.length}</b> active range${ranges.length===1?'':'s'}`;
+    $('#ranges').innerHTML = ranges.length ? ranges.map(rangeSection).join('')
+      : '<div class="empty">No active ranges.</div>';
+  }catch(e){
+    $('#ranges').innerHTML = `<div class="empty">Failed to load: ${esc(e.message)}</div>`;
+  }
+}
+
+document.addEventListener('click', async ev=>{
+  const sec = ev.target.closest('.secret');
+  if(sec && REVEAL){ navigator.clipboard?.writeText(sec.dataset.secret);
+    const o=sec.textContent; sec.textContent='copied!'; setTimeout(()=>sec.textContent=o,700); return; }
+  const btn = ev.target.closest('.fetchtok');
+  if(btn){
+    const row = btn.closest('.token-row'); const val = $('.token-val',row);
+    btn.disabled=true; btn.textContent='Fetching…';
+    try{
+      const r = await (await fetch(`/dashboard/range/${btn.dataset.rid}/artex-token`)).json();
+      if(r.token){ val.textContent=r.token; btn.textContent='Refetch'; }
+      else { val.textContent=r.error||'unavailable'; val.style.color='var(--down)'; btn.textContent='Retry'; }
+    }catch(e){ val.textContent='error'; btn.textContent='Retry'; }
+    btn.disabled=false;
+  }
+});
+
+$('#refresh').addEventListener('click', load);
+$('#revealSecrets').addEventListener('change', e=>{ REVEAL=e.target.checked; load(); });
+load();
+</script>
+</body>
+</html>
