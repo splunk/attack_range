@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: attack_range
+  description: Run ARTEX (autonomous pentest platform) in Docker, keyed from GCP Secret Manager.
+  license: Apache License 2.0
+  min_ansible_version: "2.10"
+  galaxy_tags:
+    - artex
+    - docker
+    - pentest
+dependencies: []

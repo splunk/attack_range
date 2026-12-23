@@ -25,6 +25,7 @@ from attack_range.build_status import can_retry_lab_phase, is_stale_lab_build
 from attack_range.splunk_export import SplunkExportError, export_raw_events
 from attack_range.utils import prepare_config_from_template, resolve_template_path, load_yaml_file, save_yaml_file, server_private_ip
 from api.cloud_fields import get_cloud_fields_schema, get_gcp_zones_for_region
+from api import dashboard as dash_mod
 from api.models import (
     HealthResponse,
     BuildRequest,
@@ -88,6 +89,7 @@ attack_range_tag = Tag(name="Attack Range", description="Attack range build and 
 template_tag = Tag(name="Templates", description="Template management endpoints")
 config_tag = Tag(name="Configs", description="Configuration management endpoints")
 provider_tag = Tag(name="Providers", description="Cloud provider CLI availability endpoints")
+dashboard_tag = Tag(name="Dashboard", description="Range management dashboard: aggregated node/service/credential/vuln details")
 
 # Directory paths
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -695,7 +697,9 @@ def run_destroy_operation(
         with operations_lock:
             if attack_range_id in running_operations:
                 del running_operations[attack_range_id]
-    except Exception as e:
+    # Cloud provider helpers call sys.exit(1) on errors (e.g. expired credentials). Catch
+    # SystemExit too, otherwise this thread dies silently and the range stays "destroying".
+    except (Exception, SystemExit) as e:
         with operations_lock:
             running_operations[attack_range_id]["status"] = "failed"
             running_operations[attack_range_id]["end_time"] = datetime.now().isoformat()
@@ -2192,6 +2196,103 @@ def get_config(path: ConfigIdPath):
             message="Failed to load config",
             details=str(e)
         ).model_dump()), 500
+
+
+DASHBOARD_CONNECTIVITY_NOTE = (
+    "Runtime health is best-effort over current connectivity. Ranges reuse 10.0.2.0/24, so only the "
+    "range reachable over the active VPN reports live service health; others show static details "
+    "with services marked unknown. Simultaneous multi-range reach needs a dedicated management network."
+)
+
+
+def _active_ranges_for_dashboard():
+    """Yield (operation_dict, config_path, config_content) for each active (non-destroyed) range.
+
+    The config directory is the persistent source of truth (running_operations is in-memory and is
+    empty after an API restart), so we enumerate from there.
+    """
+    seen = set()
+    if not os.path.exists(CONFIG_DIR):
+        return
+    for yml_file in sorted(glob.glob(os.path.join(CONFIG_DIR, "*.yml"))):
+        operation = load_operation_from_config(yml_file)
+        if not operation:
+            continue
+        ar_id = operation.get("attack_range_id")
+        if not ar_id or ar_id in seen:
+            continue
+        if operation.get("status") in ("completed",):
+            continue
+        seen.add(ar_id)
+        config_content = load_yaml_file(yml_file)
+        if not config_content:
+            continue
+        yield operation, yml_file, config_content
+
+
+@app.get(
+    "/dashboard/data",
+    tags=[dashboard_tag],
+    summary="Aggregated details for all active ranges",
+    description="Per active range: nodes, services (with live health/versions), credentials, "
+                "vulnerability profiles, endpoints and available setup tokens.",
+)
+def dashboard_data():
+    """Aggregate every active range's details for the management dashboard."""
+    ranges = []
+    for operation, config_path, config_content in _active_ranges_for_dashboard():
+        credentials = load_default_credentials_from_config(config_path)
+        guacamole = load_guacamole_info_from_config(config_path)
+        try:
+            ranges.append(dash_mod.assemble_range(operation, config_content, credentials, guacamole))
+        except Exception as e:
+            print(f"Warning: dashboard assembly failed for {config_path}: {e}", file=sys.stderr)
+    return jsonify({
+        "ranges": ranges,
+        "collected_at": dash_mod.collected_at(),
+        "connectivity_note": DASHBOARD_CONNECTIVITY_NOTE,
+    }), 200
+
+
+@app.get(
+    "/dashboard/range/<attack_range_id>/artex-token",
+    tags=[dashboard_tag],
+    summary="Fetch an ARTEX setup token on demand",
+    description="Reads the one-time ARTEX /setup token from the ARTEX node's container logs. "
+                "Expensive (SSH/ansible), so it is fetched on demand rather than on every page load.",
+)
+def dashboard_artex_token(path: AttackRangeIdPath):
+    """On-demand ARTEX setup-token fetch for a range."""
+    config_path = get_config_path_from_attack_range_id(path.attack_range_id)
+    if not config_path or not os.path.exists(config_path):
+        return jsonify({"error": "range not found"}), 404
+    config_content = load_yaml_file(config_path) or {}
+    node_name = None
+    for server in config_content.get("attack_range") or []:
+        if not isinstance(server, dict):
+            continue
+        for role in server.get("roles") or []:
+            role_name = role.get("role") if isinstance(role, dict) else role
+            if role_name == "artex_server":
+                node_name = server.get("name")
+                break
+        if node_name:
+            break
+    if not node_name:
+        return jsonify({"error": "no ARTEX node in this range"}), 404
+    result = dash_mod.fetch_artex_setup_token(node_name)
+    return jsonify(result), (200 if "token" in result else 502)
+
+
+@app.get(
+    "/dashboard",
+    tags=[dashboard_tag],
+    summary="Range management dashboard (HTML)",
+    description="Served single-page dashboard. Local-only; it surfaces lab credentials and tokens.",
+)
+def dashboard_page():
+    """Serve the dashboard page."""
+    return dash_mod.dashboard_page_html(), 200, {"Content-Type": "text/html; charset=utf-8"}
 
 
 if __name__ == "__main__":

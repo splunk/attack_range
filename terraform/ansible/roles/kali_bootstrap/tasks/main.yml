@@ -1,0 +1,278 @@
+---
+# Converts a Debian host to Kali rolling. Run it before P4T12ICK.ar_kali on clouds that
+# have no official Kali image (GCP).
+#
+# Completion is tracked with a marker file rather than the reported distribution: a partly
+# upgraded host can already report "Kali", and must still finish the conversion on a retry.
+
+- name: Check for completed conversion
+  ansible.builtin.stat:
+    path: "{{ kali_bootstrap_marker }}"
+  register: kali_bootstrap_marker_stat
+
+- name: Check for a conversion started by an earlier run
+  ansible.builtin.command:
+    cmd: grep -q "Managed by attack_range kali_bootstrap" /etc/apt/sources.list
+  register: kali_bootstrap_started
+  changed_when: false
+  failed_when: false
+
+- name: Refresh OS facts
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+
+# Run on Debian hosts, and finish a half-done conversion even if the host already reports Kali.
+# A genuine Kali image (e.g. the AWS Marketplace AMI) is left alone.
+- name: Convert Debian to Kali
+  when:
+    - not kali_bootstrap_marker_stat.stat.exists
+    - ansible_facts['os_family'] == 'Debian'
+    - ansible_facts['distribution'] != 'Kali' or kali_bootstrap_started.rc == 0
+  become: true
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    NEEDRESTART_MODE: a
+    # The upgrade can replace /tmp handling and remove Ansible's module payloads mid-task.
+    TMPDIR: "{{ kali_bootstrap_tmpdir }}"
+  block:
+    - name: Create a stable temp directory for Ansible modules
+      ansible.builtin.file:
+        path: "{{ kali_bootstrap_tmpdir }}"
+        state: directory
+        mode: "0700"
+      environment:
+        TMPDIR: /var/tmp
+
+    - name: Install prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+        state: present
+        update_cache: true
+        lock_timeout: "{{ kali_bootstrap_apt_lock_timeout }}"
+
+    - name: Download Kali archive keyring
+      ansible.builtin.get_url:
+        url: "{{ kali_bootstrap_keyring_url }}"
+        dest: "{{ kali_bootstrap_keyring_path }}"
+        mode: "0644"
+
+    - name: Find Debian apt sources
+      ansible.builtin.find:
+        paths: /etc/apt/sources.list.d
+        patterns:
+          - "debian*.sources"
+          - "debian*.list"
+      register: kali_bootstrap_debian_sources
+
+    - name: Disable Debian apt sources
+      ansible.builtin.command:
+        cmd: "mv {{ item.path }} {{ item.path }}.disabled"
+        removes: "{{ item.path }}"
+      loop: "{{ kali_bootstrap_debian_sources.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    # An earlier version pinned systemd-boot out; that left fresh builds unbootable.
+    - name: Remove the old systemd-boot pin
+      ansible.builtin.file:
+        path: /etc/apt/preferences.d/kali-bootstrap-no-systemd-boot
+        state: absent
+
+    - name: Point apt at the Kali repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list
+        mode: "0644"
+        content: |
+          # Managed by attack_range kali_bootstrap
+          deb [signed-by={{ kali_bootstrap_keyring_path }}] {{ kali_bootstrap_mirror }} {{ kali_bootstrap_suite }} {{ kali_bootstrap_components }}
+
+    - name: Deploy upgrade script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/kali-bootstrap-apt
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          # Runs an apt-get action, repairing and retrying, and logs everything.
+          # Usage: kali-bootstrap-apt full-upgrade | install <packages...>
+          set -u
+          LOG={{ kali_bootstrap_log }}
+          export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+          APT=(apt-get -y -q
+               -o Dpkg::Options::=--force-confdef
+               -o Dpkg::Options::=--force-confold
+               -o DPkg::Lock::Timeout={{ kali_bootstrap_apt_lock_timeout }})
+          for attempt in 1 2 3; do
+            if [ "$attempt" -eq 2 ]; then
+              # Debian 12 packages left over after the switch to Kali can own files that renamed
+              # Kali packages ship without a matching Replaces (e.g. libcurl3-gnutls vs
+              # libcurl4-gnutls). Let retries overwrite them.
+              APT+=(-o Dpkg::Options::=--force-overwrite)
+            fi
+            echo "=== $(date -Is) attempt $attempt: $* ===" >> "$LOG"
+            dpkg --configure -a >> "$LOG" 2>&1
+            "${APT[@]}" --fix-broken install >> "$LOG" 2>&1
+            "${APT[@]}" update >> "$LOG" 2>&1
+            if "${APT[@]}" "$@" >> "$LOG" 2>&1; then
+              echo "=== $(date -Is) succeeded: $* ===" >> "$LOG"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "=== $(date -Is) FAILED after 3 attempts: $* ===" >> "$LOG"
+          tail -n 60 "$LOG"
+          exit 1
+
+    - name: Install Kali archive keyring package
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/kali-bootstrap-apt install kali-archive-keyring
+      changed_when: true
+
+    - name: Dist-upgrade to Kali rolling (log in {{ kali_bootstrap_log }})
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/kali-bootstrap-apt full-upgrade
+      async: "{{ kali_bootstrap_apt_timeout }}"
+      poll: 30
+      changed_when: true
+
+    # After the upgrade the GCE image's original GRUB EFI loader no longer boots the system
+    # (the GRUB packages are upgraded without reinstalling it), and the VM stops in the UEFI
+    # firmware menu. systemd-boot installs itself into the ESP (including the EFI/BOOT fallback
+    # path GCE boots from) and registers each Kali kernel, which is what gives a bootable VM.
+    - name: Install systemd-boot as the EFI boot loader
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/kali-bootstrap-apt install systemd-boot
+      changed_when: true
+
+    # The GCE image mounts / with errors=remount-ro and keeps the ESP (the vfat partition, sda15)
+    # on /boot/efi via fstab. The Kali conversion's reboot occasionally comes back with / read-only
+    # (systemd-remount-fs did not run) or with the ESP unmounted, and bootctl below then fails with
+    # "Couldn't find EFI system partition" or a read-only error. Re-assert both so the bootloader
+    # install is reliable; mountpoint -q is the idempotency guard.
+    - name: Ensure / is writable and the ESP is mounted before installing the boot loader
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          mount -o remount,rw / || true
+          if ! mountpoint -q /boot/efi; then
+            mount /boot/efi 2>/dev/null \
+              || mount "$(lsblk -rno NAME,PARTTYPENAME | awk '/EFI System/{print "/dev/"$1; exit}')" /boot/efi
+          fi
+          mountpoint -q /boot/efi
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Install systemd-boot into the ESP and register installed kernels
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          bootctl install --graceful --esp-path=/boot/efi
+          for k in /boot/vmlinuz-*kali*; do
+            v="${k#/boot/vmlinuz-}"
+            kernel-install add "$v" "$k" "/boot/initrd.img-$v" 2>/dev/null || kernel-install add "$v" "$k"
+          done
+          bootctl list --no-pager --esp-path=/boot/efi
+        executable: /bin/bash
+      register: kali_bootstrap_bootctl
+      changed_when: true
+
+    - name: Check the EFI fallback boot path is systemd-boot
+      ansible.builtin.command:
+        cmd: bootctl status --no-pager
+      register: kali_bootstrap_bootctl_status
+      changed_when: false
+      failed_when: false
+
+    - name: Show boot loader status
+      ansible.builtin.debug:
+        msg: "{{ kali_bootstrap_bootctl_status.stdout_lines | default([]) }}"
+
+    - name: Remove leftover Debian 12 packages before installing Kali metapackages
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/kali-bootstrap-apt autoremove --purge
+      changed_when: true
+
+    - name: Install Kali metapackages (log in {{ kali_bootstrap_log }})
+      ansible.builtin.command:
+        argv: "{{ ['/usr/local/sbin/kali-bootstrap-apt', 'install'] + kali_bootstrap_metapackages }}"
+      async: "{{ kali_bootstrap_apt_timeout }}"
+      poll: 30
+      changed_when: true
+      when: kali_bootstrap_metapackages | length > 0
+
+    - name: Remove packages no longer needed
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/kali-bootstrap-apt autoremove
+      changed_when: true
+
+    # Kali disables predictable interface names (ens4 becomes eth0), and the Debian image's
+    # netplan config is no longer applied after the upgrade, so the NIC comes up unconfigured.
+    # Configure DHCP on every Ethernet interface with systemd-networkd, whatever its name.
+    - name: Configure DHCP on all Ethernet interfaces
+      ansible.builtin.copy:
+        dest: /etc/systemd/network/10-kali-bootstrap-dhcp.network
+        mode: "0644"
+        content: |
+          # Managed by attack_range kali_bootstrap
+          [Match]
+          Type=ether
+
+          [Network]
+          DHCP=yes
+
+          [DHCPv4]
+          UseMTU=yes
+
+    - name: Enable systemd-networkd
+      ansible.builtin.systemd:
+        name: systemd-networkd
+        enabled: true
+
+    - name: Reboot into the Kali kernel
+      ansible.builtin.reboot:
+        reboot_timeout: "{{ kali_bootstrap_reboot_timeout }}"
+
+    - name: Refresh OS facts after conversion
+      ansible.builtin.setup:
+        gather_subset:
+          - min
+
+    - name: Confirm host now reports Kali
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'Kali'
+        fail_msg: "Conversion finished but the host reports {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}."
+
+    - name: Mark conversion complete
+      ansible.builtin.copy:
+        dest: "{{ kali_bootstrap_marker }}"
+        content: "converted by attack_range kali_bootstrap\n"
+        mode: "0644"
+
+- name: Fail on hosts that are not Debian-based
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: "kali_bootstrap only supports Debian-based images (found {{ ansible_facts['distribution'] }})."
+
+# msfrpcd.service (from P4T12ICK.ar_kali) has no WorkingDirectory, so it starts in "/".
+# Metasploit's Rails boot then treats "/" as its root and puts /lib (= /usr/lib) on the load
+# path; bootsnap scans it and crashes on the llvm-*/build/Debug+Asserts symlink loop.
+# Run it from the Metasploit directory instead. Remove once ar_kali sets WorkingDirectory itself.
+- name: Create msfrpcd systemd drop-in directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/system/msfrpcd.service.d
+    state: directory
+    mode: "0755"
+
+- name: Run msfrpcd from the Metasploit directory
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/msfrpcd.service.d/10-workdir.conf
+    mode: "0644"
+    content: |
+      # Managed by attack_range kali_bootstrap
+      [Service]
+      WorkingDirectory=/usr/share/metasploit-framework

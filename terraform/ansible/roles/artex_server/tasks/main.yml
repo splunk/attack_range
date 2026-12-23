@@ -1,0 +1,222 @@
+---
+# Runs ARTEX (autonomous pentest platform) with Docker Compose on an Ubuntu host.
+# Clones the public ARTEX repo, writes a root-only .env (without the Anthropic key), builds the
+# images (two stages: the stack, then the build-only sandbox images the runner uses per task),
+# and starts ARTEX through artex-up, which pulls the key from Secret Manager at start time.
+
+- name: Install prerequisites
+  become: true
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - git
+      - jq
+      - openssl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: artex_server_apt_pre
+  retries: 3
+  delay: 15
+  until: artex_server_apt_pre is succeeded
+
+# --- Docker Engine + Compose plugin (Docker's apt repo) ---------------------------------
+
+- name: Create the apt keyrings directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Add Docker's apt signing key
+  become: true
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Add Docker's apt repository
+  become: true
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu {{ ansible_facts['distribution_release'] }} stable
+    filename: docker
+    state: present
+
+- name: Install Docker Engine, the Compose plugin and buildx
+  become: true
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+  register: artex_server_apt_docker
+  retries: 3
+  delay: 15
+  until: artex_server_apt_docker is succeeded
+
+- name: Start and enable Docker
+  become: true
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+# --- Secret Manager helper --------------------------------------------------------------
+
+- name: Install the artex-secret helper
+  become: true
+  ansible.builtin.template:
+    src: artex-secret.j2
+    dest: /usr/local/sbin/artex-secret
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Verify the VM can read the Anthropic key from Secret Manager
+  become: true
+  ansible.builtin.shell:
+    cmd: /usr/local/sbin/artex-secret "{{ artex_server_anthropic_secret }}" > /dev/null
+    executable: /bin/bash
+  changed_when: false
+  no_log: true
+
+# --- Source: clone the public ARTEX repo ------------------------------------------------
+
+- name: Clone or update the ARTEX repo
+  become: true
+  ansible.builtin.git:
+    repo: "{{ artex_server_repo }}"
+    dest: "{{ artex_server_dir }}"
+    version: "{{ artex_server_version }}"
+    accept_hostkey: true
+  register: artex_server_clone
+  retries: 3
+  delay: 15
+  until: artex_server_clone is succeeded
+
+# --- Configuration ----------------------------------------------------------------------
+
+- name: Create the ARTEX secrets directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/artex
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Generate the Postgres password, runner token and secret key once
+  become: true
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl rand -hex 32 > /etc/artex/{{ item }}
+    creates: /etc/artex/{{ item }}
+  loop:
+    - pg_password
+    - runner_token
+    - secret_key
+
+- name: Read the generated secrets
+  become: true
+  ansible.builtin.slurp:
+    src: /etc/artex/{{ item }}
+  loop:
+    - pg_password
+    - runner_token
+    - secret_key
+  register: artex_server_generated
+  no_log: true
+
+- name: Write ARTEX's .env (no Anthropic key)
+  become: true
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ artex_server_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    artex_server_pg_password: "{{ artex_server_generated.results[0].content | b64decode | trim }}"
+    artex_server_runner_token: "{{ artex_server_generated.results[1].content | b64decode | trim }}"
+    artex_server_secret_key: "{{ artex_server_generated.results[2].content | b64decode | trim }}"
+  no_log: true
+
+# --- Build and start --------------------------------------------------------------------
+
+- name: Build the ARTEX images (slow on first run)
+  become: true
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      docker compose build artex artex-runner
+      docker compose --profile build-only build artex-worker artex-egress-proxy
+    chdir: "{{ artex_server_dir }}"
+    executable: /bin/bash
+  async: "{{ artex_server_build_timeout }}"
+  poll: 30
+  changed_when: true
+
+- name: Install the artex-up launcher
+  become: true
+  ansible.builtin.template:
+    src: artex-up.j2
+    dest: /usr/local/sbin/artex-up
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the artex systemd unit
+  become: true
+  ansible.builtin.template:
+    src: artex.service.j2
+    dest: /etc/systemd/system/artex.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable and (re)start ARTEX
+  become: true
+  ansible.builtin.systemd_service:
+    name: artex
+    enabled: true
+    state: restarted
+    daemon_reload: true
+
+- name: Wait for the ARTEX console
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8787/api/health
+    status_code: 200
+  register: artex_server_health
+  retries: 60
+  delay: 10
+  until: artex_server_health.status == 200
+
+# --- First-run setup token (operator finishes setup in the UI) --------------------------
+
+- name: Read the one-time setup token from the logs
+  become: true
+  ansible.builtin.shell:
+    cmd: set -o pipefail; docker compose logs artex 2>&1 | grep -i 'setup token' | tail -1
+    chdir: "{{ artex_server_dir }}"
+    executable: /bin/bash
+  register: artex_server_setup_token
+  changed_when: false
+  failed_when: false
+
+- name: Show how to finish ARTEX setup
+  ansible.builtin.debug:
+    msg:
+      - "ARTEX is up. Open the console on port 8787 of this host over the range VPN."
+      - >-
+        {{ (artex_server_setup_token.stdout | trim)
+           if (artex_server_setup_token.stdout | default('') | trim | length > 0)
+           else ('Read the setup token with: sudo docker compose -f ' ~ artex_server_dir ~ '/docker-compose.yml logs artex | grep "Setup token"') }}
+      - "On first visit, /setup asks for that token, then you choose the console password."

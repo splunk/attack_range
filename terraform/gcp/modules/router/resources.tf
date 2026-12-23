@@ -1,4 +1,11 @@
 
+locals {
+  router_labels = {
+    attack_range_id = replace(var.attack_range_id, "-", "_")
+    server_name     = "router"
+  }
+}
+
 resource "google_compute_instance" "router" {
   name         = "ar-router-${var.attack_range_id}"
   machine_type = var.machine_type
@@ -7,9 +14,10 @@ resource "google_compute_instance" "router" {
 
   boot_disk {
     initialize_params {
-      image = var.image_self_link
-      size  = 20
-      type  = "pd-balanced"
+      image  = var.image_self_link
+      size   = 20
+      type   = "pd-balanced"
+      labels = local.router_labels
     }
   }
 
@@ -35,9 +43,7 @@ resource "google_compute_instance" "router" {
 
   tags = ["router"]
 
-  labels = {
-    attack_range_id = replace(var.attack_range_id, "-", "_")
-  }
+  labels = local.router_labels
 
   allow_stopping_for_update = true
 }

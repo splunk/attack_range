@@ -1,0 +1,47 @@
+---
+# ACE (Adversary Chain Engine) on its own Ubuntu host, run with Docker Compose.
+# Secrets come from GCP Secret Manager through the VM's attached service account:
+#   - the GitHub deploy key used to clone the private repo (fetched once at build, then deleted)
+#   - the Anthropic API key (fetched by /usr/local/bin/ace-up each time ACE starts; never on disk)
+# JWT_SECRET and the Postgres password are generated on the host and kept root-only.
+
+# Where ACE's source comes from. Nothing from the ACE repo is shipped in this role. Set one:
+#
+# 1. Local copy (no GitHub credentials on the VM): a git checkout of ACE visible to the
+#    Ansible controller. The SAR docker compose mounts ../../ACE at /ace-src. The role copies
+#    the committed tree at ace_server_local_ref (git archive; uncommitted edits are left out).
+ace_server_local_src: ""
+ace_server_local_ref: HEAD
+#
+# 2. Clone on the VM over SSH with a read-only deploy key from Secret Manager
+#    (git@github.com:OWNER/REPO.git). Used only when ace_server_local_src is empty.
+ace_server_repo: ""
+# Branch, tag or commit for the clone. Pin a commit for reproducible builds.
+ace_server_version: master
+ace_server_dir: /opt/ace
+
+# GCP Secret Manager. Empty project = detect from the metadata server.
+ace_server_gcp_project: ""
+# Its own key, separate from the PentestGPT key (anthropic-api-key), so usage and spend limits stay apart.
+ace_server_anthropic_secret: ace-anthropic-api-key
+ace_server_deploy_key_secret: ace-deploy-key
+ace_server_secret_version: latest
+
+# Initial ACE admin operator (log in to the UI with these).
+ace_server_admin_email: admin@ace.range
+ace_server_admin_password: changeme123!
+
+# Artefact storage. Empty bucket = keep everything on the host's chain_library/ (no R2).
+# To use Cloudflare R2 instead, set the bucket and endpoint and store the access key id
+# and secret in the two Secret Manager secrets named below.
+ace_server_s3_bucket: ""
+ace_server_s3_endpoint_url: ""
+ace_server_s3_access_key_id_secret: ace-r2-access-key-id
+ace_server_s3_secret_access_key_secret: ace-r2-secret-access-key
+
+# Vendor the full MITRE ATT&CK v19.1 STIX bundle (~53 MB, digest-pinned) for ontology
+# enrichment. false = use the small committed fixture (enough to exercise the wiring).
+ace_server_fetch_attack_bundle: true
+
+# Wait this long for the backend to answer /healthz after the first start.
+ace_server_start_timeout: 1800

@@ -1,0 +1,98 @@
+---
+# Installs IIS + classic ASP.NET (.NET Framework) and serves a benign .aspx page.
+# The served app is ordinary; the classic-ASP.NET pipeline/runtime is the target surface.
+
+- name: Assert a Windows host
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == "Windows"
+    fail_msg: "vuln_iis_aspnet targets Windows Server (got {{ ansible_os_family }})."
+
+# --- Freeze the patch level so the target surface is not auto-patched (shared role) ---
+- name: Freeze the patch level
+  ansible.builtin.include_role:
+    name: windows_freeze_updates
+  vars:
+    windows_freeze_updates_enabled: "{{ vuln_iis_disable_windows_update }}"
+
+- name: Install IIS + classic ASP.NET (.NET Framework) features
+  ansible.windows.win_feature:
+    name:
+      - Web-Server
+      - Web-Common-Http
+      - Web-Static-Content
+      - Web-Default-Doc
+      - Web-Http-Errors
+      - Web-Http-Logging
+      - Web-App-Dev
+      - Web-Asp-Net45
+      - Web-Net-Ext45
+      - Web-ISAPI-Ext
+      - Web-ISAPI-Filter
+      - NET-Framework-45-Core
+      - NET-Framework-45-ASPNET
+      - Web-Mgmt-Console
+    state: present
+    include_management_tools: true
+  register: vuln_iis_feature
+
+- name: Reboot if feature install requires it
+  ansible.windows.win_reboot:
+  when: vuln_iis_feature.reboot_required
+
+- name: Deploy a benign classic ASP.NET page
+  ansible.windows.win_copy:
+    dest: "{{ vuln_iis_site_path }}\\{{ vuln_iis_default_doc }}"
+    content: |
+      <%@ Page Language="C#" %>
+      <!doctype html>
+      <html><head><title>Range IIS Service</title></head>
+      <body>
+        <h1>Range IIS Service</h1>
+        <p>Status: up.
+           Framework: <%= System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription %>.</p>
+        <p>Server time: <%= DateTime.UtcNow.ToString("o") %></p>
+      </body></html>
+
+- name: Make the ASP.NET page the default document
+  ansible.windows.win_shell: |
+    Import-Module WebAdministration
+    $site = 'Default Web Site'
+    $docs = (Get-WebConfiguration "system.webServer/defaultDocument/files/add" "IIS:\Sites\$site").value
+    if ($docs -notcontains '{{ vuln_iis_default_doc }}') {
+      Add-WebConfiguration "system.webServer/defaultDocument/files" -AtIndex 0 `
+        -Value @{value='{{ vuln_iis_default_doc }}'} -PSPath "IIS:\Sites\$site"
+    }
+  register: vuln_iis_defdoc
+  changed_when: "'value' in vuln_iis_defdoc.stdout or vuln_iis_defdoc.rc == 0"
+
+- name: Allow inbound HTTP
+  ansible.windows.win_shell: |
+    if (-not (Get-NetFirewallRule -DisplayName 'Range IIS HTTP' -ErrorAction SilentlyContinue)) {
+      New-NetFirewallRule -DisplayName 'Range IIS HTTP' -Direction Inbound -Action Allow `
+        -Protocol TCP -LocalPort {{ vuln_iis_http_port }} | Out-Null
+      'created'
+    } else { 'exists' }
+  register: vuln_iis_fw
+  changed_when: "'created' in vuln_iis_fw.stdout"
+
+- name: Restart IIS to apply
+  ansible.windows.win_shell: iisreset /restart
+  changed_when: true
+
+- name: Verify the site answers
+  ansible.windows.win_uri:
+    url: "http://localhost:{{ vuln_iis_http_port }}/{{ vuln_iis_default_doc }}"
+    status_code: 200
+    return_content: false
+  register: vuln_iis_up
+  retries: 10
+  delay: 6
+  until: vuln_iis_up.status_code == 200
+
+- name: Note on target fidelity
+  ansible.builtin.debug:
+    msg: >-
+      IIS + classic ASP.NET is up on port {{ vuln_iis_http_port }}. Patch level is the host image's
+      as-shipped level; an exact pre-patch state for a specific CVE may need a base image/snapshot
+      at that level (see README).

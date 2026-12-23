@@ -94,6 +94,12 @@ variable "zeek_priority" {
   default     = null
 }
 
+variable "service_account_email" {
+  description = "Email of a service account to attach to the instance. When set, the instance gets the cloud-platform scope so IAM governs API access (e.g. Secret Manager). Null means no service account."
+  type        = string
+  default     = null
+}
+
 variable "user_name" {
   description = "Username for the VM (Linux or Windows)"
   type        = string

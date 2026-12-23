@@ -1,0 +1,7 @@
+---
+# windows_freeze_updates -- disable Windows Update on a range node so a chosen (possibly vulnerable)
+# patch level is NOT auto-corrected over the life of the range. Reusable on any Windows node:
+# drop it on the host in the template, or include it from another role.
+#
+# Set false to let the node receive updates normally.
+windows_freeze_updates_enabled: true

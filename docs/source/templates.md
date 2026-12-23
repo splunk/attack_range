@@ -20,6 +20,10 @@ templates/
 └── gcp/
     ├── splunk_minimal_gcp.yml
     ├── splunk_windows_gcp.yml
+    ├── splunk_windows_kali_gcp.yml
+    ├── splunk_windows_kali_pentestgpt_gcp.yml
+    ├── splunk_windows_kali_ace_gcp.yml
+    ├── splunk_windows_kali_artex_gcp.yml
     └── ...
 ```
 
@@ -110,6 +114,10 @@ Search in Splunk:
 | `splunk_minimal_gcp.yml` | Single Splunk server. |
 | `splunk_linux_gcp.yml` | Splunk plus a Linux endpoint for testing Linux-based attacks. |
 | `splunk_windows_gcp.yml` | Splunk plus a Windows endpoint for testing Windows-based attacks. |
+| `splunk_windows_kali_gcp.yml` | Splunk, a Windows endpoint, and Kali Linux (Guacamole VNC to Kali). GCP has no official Kali image, so the Kali host starts from Debian 12 and the bundled `kali_bootstrap` role converts it to Kali rolling before `P4T12ICK.ar_kali` runs. This adds roughly 15–30 minutes to the build. |
+| `splunk_windows_kali_pentestgpt_gcp.yml` | Same as `splunk_windows_kali_gcp.yml`, plus the PentestGPT autonomous agent on the Kali host (`kali_pentestgpt` role). Needs a one-time Secret Manager + service-account setup (see [Ansible Roles](ansible-roles.md#pentestgpt-agent-with-secret-manager)). |
+| `splunk_windows_kali_ace_gcp.yml` | Same as `splunk_windows_kali_gcp.yml`, plus an `ace` host (10.0.2.13) running ACE (Adversary Chain Engine) in Docker (`ace_server` role). ACE is copied from your local ACE checkout (mounted into the SAR containers), so no GitHub credentials reach the range. Needs a one-time setup (see [Ansible Roles](ansible-roles.md#ace-with-secret-manager)). |
+| `splunk_windows_kali_artex_gcp.yml` | Same as `splunk_windows_kali_gcp.yml`, plus an `artex` host (10.0.2.13) running ARTEX, a self-hosted autonomous pentest platform, in Docker (`artex_server` role). ARTEX is open source: the VM clones the public repo and builds locally. Reuses the PentestGPT Anthropic key; needs the same one-time Secret Manager + service-account setup (see [Ansible Roles](ansible-roles.md#artex-with-secret-manager)). Console at `http://10.0.2.13:8787` over the range VPN. |
 | `splunk_ad_gcp.yml` | Splunk, Windows Active Directory domain controller, and a domain-joined Windows endpoint. |
 | `splunk_es_gcp.yml` | Splunk with the Enterprise Security add-on. |
 | `splunk_zeek_windows_gcp.yml` | Splunk, Zeek network monitoring, and a Windows endpoint. |

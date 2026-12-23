@@ -1,0 +1,16 @@
+[Unit]
+Description=ARTEX (autonomous pentest platform) via Docker Compose
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ artex_server_dir }}
+ExecStart=/usr/local/sbin/artex-up
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec={{ artex_server_start_timeout }}
+
+[Install]
+WantedBy=multi-user.target

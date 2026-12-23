@@ -1,0 +1,62 @@
+---
+# Freeze a Windows node's patch level so a chosen state is not auto-corrected by Windows Update.
+# Disabling wuauserv alone does NOT stick on Server 2022 -- the Update Orchestrator (UsoSvc) and
+# the Update Medic (WaaSMedicSvc) silently restart it -- so we also set the NoAutoUpdate policy and
+# disable those two services via their registry Start values.
+
+- name: Assert a Windows host
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == "Windows"
+    fail_msg: "windows_freeze_updates targets Windows (got {{ ansible_os_family }})."
+
+- name: Set the NoAutoUpdate policy
+  ansible.windows.win_regedit:
+    path: HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - { name: NoAutoUpdate, data: 1 }
+    - { name: AUOptions, data: 1 }
+  loop_control:
+    label: "{{ item.name }}"
+  when: windows_freeze_updates_enabled | bool
+
+- name: Disable and stop the Windows Update service
+  ansible.windows.win_service:
+    name: wuauserv
+    start_mode: disabled
+    state: stopped
+  when: windows_freeze_updates_enabled | bool
+
+- name: Block the medic/orchestrator services from re-enabling updates
+  ansible.windows.win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Services\{{ item }}
+    name: Start
+    data: 4
+    type: dword
+  loop:
+    - WaaSMedicSvc
+    - UsoSvc
+  loop_control:
+    label: "{{ item }}"
+  when: windows_freeze_updates_enabled | bool
+  failed_when: false
+
+- name: Read back the freeze state
+  ansible.windows.win_shell: |
+    $s = Get-Service wuauserv | Select-Object -ExpandProperty StartType
+    $st = (Get-Service wuauserv).Status
+    $au = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -ErrorAction SilentlyContinue).NoAutoUpdate
+    "wuauserv=$st/$s NoAutoUpdate=$au"
+  register: windows_freeze_updates_state
+  changed_when: false
+  when: windows_freeze_updates_enabled | bool
+
+- name: Report the freeze state
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: {{ windows_freeze_updates_state.stdout | trim }}"
+  when:
+    - windows_freeze_updates_enabled | bool
+    - windows_freeze_updates_state is not skipped

@@ -35,7 +35,9 @@ resource "aws_instance" "zeek_sensor" {
   private_ip = var.private_ip
 
   tags = {
-    Name = "ar-${var.server_name}-${var.attack_range_id}"
+    Name            = "ar-${var.server_name}-${var.attack_range_id}"
+    server_name     = var.server_name
+    attack_range_id = var.attack_range_id
   }
 
   root_block_device {
@@ -43,6 +45,11 @@ resource "aws_instance" "zeek_sensor" {
     volume_size           = var.root_volume_size
     delete_on_termination = var.root_volume_delete_on_termination
     encrypted             = var.root_volume_encrypted
+    tags = {
+      Name            = "ar-${var.server_name}-${var.attack_range_id}"
+      server_name     = var.server_name
+      attack_range_id = var.attack_range_id
+    }
   }
 }
 

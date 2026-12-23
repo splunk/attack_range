@@ -1,0 +1,6 @@
+# Managed by attack_range ace_server. Compose merges this over ACE's docker-compose.yml.
+# Keep Postgres on loopback so the rest of the range (e.g. the Kali box) cannot reach it.
+services:
+  db:
+    ports: !override
+      - "127.0.0.1:5432:5432"

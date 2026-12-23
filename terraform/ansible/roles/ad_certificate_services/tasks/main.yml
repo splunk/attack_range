@@ -1,0 +1,128 @@
+---
+# Installs an Enterprise Root CA on the domain controller and (best-effort) an ESC1-style template.
+# Intended for an isolated detection/purple-team range. Run after ar_domain_controller on the DC.
+
+- name: Assert a Windows host
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == "Windows"
+    fail_msg: "ad_certificate_services targets the Windows domain controller (got {{ ansible_os_family }})."
+
+- name: Install AD CS role (Certification Authority)
+  ansible.windows.win_feature:
+    name:
+      - ADCS-Cert-Authority
+      - RSAT-ADCS-Mgmt
+    state: present
+    include_management_tools: true
+  register: ad_cs_feature
+
+- name: Reboot if the AD CS install requires it
+  ansible.windows.win_reboot:
+  when: ad_cs_feature.reboot_required
+
+# --- Configure the Enterprise Root CA (idempotent) -------------------------------------------
+
+- name: Check whether a CA is already configured
+  ansible.windows.win_shell: |
+    if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration') { 'configured' } else { 'none' }
+  register: ad_cs_state
+  changed_when: false
+
+- name: Configure the Enterprise Root CA
+  ansible.windows.win_shell: |
+    Import-Module ADCSDeployment
+    Install-AdcsCertificationAuthority -CAType EnterpriseRootCA `
+      -CACommonName '{{ ad_cs_ca_common_name }}' `
+      -KeyLength 2048 -HashAlgorithmName SHA256 -ValidityPeriod Years -ValidityPeriodUnits 5 `
+      -Force -Confirm:$false
+  register: ad_cs_configure
+  when: "'configured' not in ad_cs_state.stdout"
+  failed_when:
+    - ad_cs_configure.rc is defined
+    - ad_cs_configure.rc != 0
+    - "'already installed' not in (ad_cs_configure.stderr | default(''))"
+
+- name: Ensure the CA service is running
+  ansible.windows.win_service:
+    name: certsvc
+    state: started
+    start_mode: auto
+
+# --- Best-effort ESC1-style template ---------------------------------------------------------
+# Clones a built-in template, flips ENROLLEE_SUPPLIES_SUBJECT, ensures a client-auth EKU, grants
+# low-priv enroll, removes manager approval, and publishes it to the CA. Non-fatal: the CA still
+# stands if this needs manual finishing (see README).
+
+- name: Create and publish the ESC1-style template (best-effort)
+  ansible.windows.win_shell: |
+    $ErrorActionPreference = 'Stop'
+    Import-Module ActiveDirectory
+    $cfg = (Get-ADRootDSE).configurationNamingContext
+    $tplPath = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfg"
+    $name = '{{ ad_cs_template_name }}'
+    $src  = Get-ADObject -SearchBase $tplPath -LDAPFilter "(cn={{ ad_cs_clone_from }})" `
+              -Properties * -ErrorAction Stop
+    if (-not $src) { throw "source template {{ ad_cs_clone_from }} not found" }
+
+    $existing = Get-ADObject -SearchBase $tplPath -LDAPFilter "(cn=$name)" -ErrorAction SilentlyContinue
+    if (-not $existing) {
+      $clientAuth = '1.3.6.1.5.5.7.3.2'
+      $ekus = @($src.'pKIExtendedKeyUsage')
+      if ($ekus -notcontains $clientAuth) { $ekus += $clientAuth }
+      $attrs = @{
+        'flags'                        = $src.flags
+        'pKIDefaultKeySpec'            = $src.'pKIDefaultKeySpec'
+        'pKIKeyUsage'                  = $src.'pKIKeyUsage'
+        'pKIMaxIssuingDepth'           = $src.'pKIMaxIssuingDepth'
+        'pKICriticalExtensions'        = $src.'pKICriticalExtensions'
+        'pKIExpirationPeriod'          = $src.'pKIExpirationPeriod'
+        'pKIOverlapPeriod'             = $src.'pKIOverlapPeriod'
+        'pKIExtendedKeyUsage'          = $ekus
+        'pKIDefaultCSPs'               = $src.'pKIDefaultCSPs'
+        'msPKI-Cert-Template-OID'      = $src.'msPKI-Cert-Template-OID'
+        'msPKI-Certificate-Application-Policy' = @($clientAuth)
+        'msPKI-Minimal-Key-Size'       = $src.'msPKI-Minimal-Key-Size'
+        'msPKI-RA-Signature'           = 0
+        'msPKI-Enrollment-Flag'        = 0                # no manager approval
+        'msPKI-Private-Key-Flag'       = $src.'msPKI-Private-Key-Flag'
+        'msPKI-Certificate-Name-Flag'  = 1                # ENROLLEE_SUPPLIES_SUBJECT
+        'msPKI-Template-Schema-Version'= 2
+        'msPKI-Template-Minor-Revision'= 1
+        'revision'                     = 100
+        'displayName'                  = '{{ ad_cs_template_display_name }}'
+      }
+      New-ADObject -Name $name -Type 'pKICertificateTemplate' -Path $tplPath `
+        -OtherAttributes $attrs -DisplayName '{{ ad_cs_template_display_name }}'
+
+      # Grant Enroll + AutoEnroll to the low-priv group on the template.
+      $tplDN  = "CN=$name,$tplPath"
+      $group  = New-Object System.Security.Principal.NTAccount('{{ ad_cs_enroll_group }}')
+      $sid    = $group.Translate([System.Security.Principal.SecurityIdentifier])
+      $enroll = [GUID]'0e10c968-78fb-11d2-90d4-00c04f79dc55'       # Certificate-Enrollment
+      $auto   = [GUID]'a05b8cc2-17bc-4802-a710-e7c15ab866a2'       # Certificate-AutoEnrollment
+      $acl = Get-Acl "AD:$tplDN"
+      foreach ($g in @($enroll,$auto)) {
+        $ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+          $sid,'ExtendedRight','Allow',$g)
+        $acl.AddAccessRule($ace)
+      }
+      Set-Acl "AD:$tplDN" $acl
+      'created'
+    } else { 'exists' }
+
+    # Publish to the CA so it can be requested.
+    certutil -SetCATemplates "+$name" | Out-Null
+    'published'
+  register: ad_cs_template
+  when: ad_cs_create_esc1_template | bool
+  failed_when: false
+  changed_when: "'created' in (ad_cs_template.stdout | default(''))"
+
+- name: Report ESC1 template outcome
+  ansible.builtin.debug:
+    msg: >-
+      ESC1 template step: {{ (ad_cs_template.stdout | default('skipped')) | trim }}.
+      If it did not publish cleanly, the Enterprise CA is still up -- finish the template per the
+      role README. rc={{ ad_cs_template.rc | default('n/a') }}
+  when: ad_cs_create_esc1_template | bool

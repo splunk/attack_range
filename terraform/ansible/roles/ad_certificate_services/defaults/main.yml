@@ -1,0 +1,22 @@
+---
+# ad_certificate_services -- adds AD Certificate Services (an Enterprise Root CA) to the domain
+# controller, plus a best-effort ESC1-style certificate template for cert-abuse *detection* testing
+# in an isolated range.
+#
+# Run this AFTER P4T12ICK.ar_domain_controller on the same (DC) node: it needs the domain and
+# enterprise-admin context the DC provides. The ESC1 template is a deliberately weak template used
+# to generate and detect cert-abuse telemetry in the lab -- keep this host on the private range
+# subnet behind the VPN.
+
+ad_cs_ca_common_name: "range-Root-CA"
+
+# ESC1-style template: enrollee-supplies-subject + client-auth EKU + low-priv enroll + no approval.
+ad_cs_template_name: "RangeESC1"            # CN (no spaces)
+ad_cs_template_display_name: "Range ESC1"
+ad_cs_enroll_group: "Domain Users"          # who may enroll (low-privileged on purpose)
+
+# Clone the built-in template to inherit sane crypto/validity defaults, then weaken it.
+ad_cs_clone_from: "User"
+
+# Leave true to attempt the ESC1 template automatically (non-fatal if it needs manual tuning).
+ad_cs_create_esc1_template: true

@@ -1,0 +1,31 @@
+---
+# ARTEX (autonomous penetration-testing platform) on its own Ubuntu host, run with Docker Compose.
+# ARTEX is open source, so nothing from it is shipped in this role: the VM clones the public repo.
+# The Anthropic API key is fetched from GCP Secret Manager by /usr/local/sbin/artex-up each time
+# ARTEX starts and lives only in that process's environment (never written to .env or any file).
+# POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN and ARTEX_SECRET_KEY are generated on the host, root-only.
+
+# Public ARTEX repo cloned on the VM. Pin a commit/tag for reproducible builds.
+artex_server_repo: https://github.com/BaaRai/ARTEX.git
+artex_server_version: main
+artex_server_dir: /opt/artex
+
+# GCP Secret Manager. Empty project = detect from the metadata server.
+artex_server_gcp_project: ""
+# The offensive-tools Anthropic key, shared with PentestGPT (secret name: anthropic-api-key).
+artex_server_anthropic_secret: anthropic-api-key
+artex_server_secret_version: latest
+
+# Address the console (:8787) is published on. 0.0.0.0 makes it reachable over the range VPN
+# at http://<this-host-ip>:8787; 127.0.0.1 keeps it host-local (reach it with an SSH tunnel).
+# The recording proxy (:8788) and Postgres stay internal regardless.
+artex_server_bind_addr: "0.0.0.0"
+
+# LLM. Setting the key alone makes ARTEX infer the anthropic provider; this is explicit.
+# Leave the model empty for ARTEX's per-provider default, or pin one, e.g. claude-sonnet-5-5.
+artex_server_llm_provider: anthropic
+artex_server_llm_model: ""
+
+# The two-stage image build is slow on first run; the stack start is quick after that.
+artex_server_build_timeout: 3600
+artex_server_start_timeout: 600

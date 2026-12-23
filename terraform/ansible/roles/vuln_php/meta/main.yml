@@ -1,0 +1,19 @@
+---
+galaxy_info:
+  role_name: vuln_php
+  author: attack_range
+  description: >-
+    Pinned-version Apache + mod_php web target for a detection/purple-team range.
+    Serves a benign PHP app at a specific PHP runtime version via the official php
+    Docker image, so range sensors and attacker tooling have a realistic target.
+  license: Apache-2.0
+  min_ansible_version: "2.12"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+  galaxy_tags:
+    - range
+    - php
+    - target
+dependencies: []

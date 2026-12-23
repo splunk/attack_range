@@ -1,0 +1,19 @@
+---
+galaxy_info:
+  role_name: ad_certificate_services
+  author: attack_range
+  description: >-
+    Adds an Enterprise Root CA (AD CS) to the domain controller plus a best-effort ESC1-style
+    certificate template, for cert-abuse detection/purple-team testing in an isolated range.
+  license: Apache-2.0
+  min_ansible_version: "2.12"
+  platforms:
+    - name: Windows
+      versions:
+        - "2022"
+  galaxy_tags:
+    - range
+    - adcs
+    - pki
+    - detection
+dependencies: []

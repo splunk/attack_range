@@ -21,6 +21,13 @@ locals {
   )
 }
 
+locals {
+  instance_labels = {
+    attack_range_id = replace(var.attack_range_id, "-", "_")
+    server_name     = var.server_name
+  }
+}
+
 resource "google_compute_instance" "this" {
   name         = "ar-${var.attack_range_id}-${var.server_name}"
   machine_type = var.machine_type
@@ -29,9 +36,10 @@ resource "google_compute_instance" "this" {
 
   boot_disk {
     initialize_params {
-      image = var.image_self_link
-      size  = var.root_volume_size
-      type  = "pd-balanced"
+      image  = var.image_self_link
+      size   = var.root_volume_size
+      type   = "pd-balanced"
+      labels = local.instance_labels
     }
   }
 
@@ -54,9 +62,16 @@ resource "google_compute_instance" "this" {
 
   tags = local.instance_tags
 
-  labels = {
-    attack_range_id = replace(var.attack_range_id, "-", "_")
-    server_name     = var.server_name
+  labels = local.instance_labels
+
+  # Attach a service account only when one is provided (e.g. the Kali host that reads the
+  # Anthropic API key from Secret Manager). cloud-platform scope lets IAM govern what it can reach.
+  dynamic "service_account" {
+    for_each = var.service_account_email != null ? [1] : []
+    content {
+      email  = var.service_account_email
+      scopes = ["cloud-platform"]
+    }
   }
 
   allow_stopping_for_update = true

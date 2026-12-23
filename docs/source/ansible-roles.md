@@ -107,6 +107,39 @@ Keys must match the role name in your template exactly. During build, overridden
 
 Roles not listed in `ATTACK_RANGE_LOCAL_ROLES` continue to install from Ansible Galaxy.
 
+### Using the patched Windows role forks
+
+Three Windows roles have GCP fixes in forks that are not yet published to Ansible Galaxy:
+
+| Role in templates | Fork and branch | Fixes |
+|---|---|---|
+| `P4T12ICK.ludus_ar_windows` | `stacypurcell-collab/ludus_ar_windows`, `gcp-post-reboot-delay` | Wait for WinRM on first boot and after reboots; retry the Defender uninstall |
+| `P4T12ICK.ar_domain_controller` | `stacypurcell-collab/ar_domain_controller`, `gcp-dc-reboot-wait` | Wait for WinRM after the DC promotion reboot; retry DC membership |
+| `P4T12ICK.ar_domain_join` | `stacypurcell-collab/ar_domain_join`, `gcp-join-reboot-wait` | Wait for WinRM after reboots; join with a unique hostname (GCP NetBIOS collision) |
+
+To use them with Docker Compose:
+
+1. Clone the forks beside this repository, so the folder holds `attack_range/` and the three role folders side by side:
+
+   ```bash
+   cd ..   # the folder that contains attack_range/
+   git clone -b gcp-post-reboot-delay https://github.com/stacypurcell-collab/ludus_ar_windows.git
+   git clone -b gcp-dc-reboot-wait    https://github.com/stacypurcell-collab/ar_domain_controller.git
+   git clone -b gcp-join-reboot-wait  https://github.com/stacypurcell-collab/ar_domain_join.git
+   ```
+
+2. Copy the example override, which mounts the forks into the containers:
+
+   ```bash
+   cd attack_range/docker
+   cp docker-compose.override.example.yml docker-compose.override.yml
+   ```
+
+3. Copy `.env.example` to `.env` and uncomment the `ATTACK_RANGE_LOCAL_ROLES` line for these roles.
+4. Start (or rebuild) the stack from the `docker/` folder: `docker compose up -d --build`.
+
+`docker-compose.override.yml` and `.env` are ignored by git, so local changes to them are never committed. Once the fixes are merged upstream and published to Galaxy, remove the override and the `.env` line to go back to the Galaxy releases.
+
 ## Cisco FMC Galaxy role
 
 The `P4T12ICK.ar_cisco_fmc` role waits for the FMC REST API and for FTDv to finish booting, starts a 90-day Smart License evaluation (required before FMCv will accept FTD), creates a lab access policy, then registers FTDv and waits until the device appears in FMC. FMC accepting registration (`202`) is not enough — first boot plus sftunnel join often takes another 10–30 minutes. Seeing FTD under **Devices** is registration success, not a successful policy deploy. The REST add-device API defaults the performance tier to **FTDv50** (12 vCPU / 24 GB); this lab uses `c5.xlarge` (4 vCPU / 8 GB), so the role registers **FTDv5**, names Ethernet0/0 `outside` (`10.0.4.x`) and Ethernet0/1 `inside` (`10.0.5.x`), and submits the first deploy. Use it from the `aws/cisco_fmc_ftd_aws` template. The AWS account must already be subscribed to the Cisco FMCv and FTDv Marketplace listings. **FMC/FTD logging to Splunk is not automated** — configure Audit Log and Integrations > Splunk in the FMC GUI after the build (see [Templates](templates.md#cisco_fmc_ftd_aws)).
@@ -123,6 +156,175 @@ Search in Splunk:
 
 - Audit logs: `index=syslog sourcetype=cisco:fmc:audit`
 - Firewall events: `index=syslog sourcetype=cisco:ftd:syslog`
+
+## PentestGPT agent with Secret Manager
+
+The `kali_pentestgpt` role (used by `gcp/splunk_windows_kali_pentestgpt_gcp`) installs the
+[PentestGPT](https://github.com/GreyDGL/PentestGPT) autonomous agent on the Kali host. The agent
+drives the Claude Code CLI with an Anthropic API key held in **GCP Secret Manager**. The key is
+pulled at run time via the VM's service account, so it never lands in the repo, the range config,
+the build log, or the Kali disk.
+
+### One-time setup (per GCP project)
+
+Run these once. They need the Secret Manager Admin and Service Account Admin roles (or Owner),
+and permission to set IAM policy. Put the API key in a file first so it never enters your shell
+history:
+
+```bash
+PROJECT=your-project-id
+SA=kali-agent
+
+# 1. Enable the Secret Manager API
+gcloud services enable secretmanager.googleapis.com --project "$PROJECT"
+
+# 2. Create the secret from a key file, then remove the file
+printf '%s' 'sk-ant-...' > /tmp/anthropic-key   # or write it with an editor
+gcloud secrets create anthropic-api-key --project "$PROJECT"   --replication-policy=automatic --data-file=/tmp/anthropic-key
+shred -u /tmp/anthropic-key                      # rm on macOS
+
+# 3. Create the service account for the Kali host
+gcloud iam service-accounts create "$SA" --project "$PROJECT"   --display-name "Attack Range Kali agent"
+
+# 4. Let that service account read the secret
+gcloud secrets add-iam-policy-binding anthropic-api-key --project "$PROJECT"   --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com"   --role=roles/secretmanager.secretAccessor
+
+# 5. Let your deploy identity attach the service account to instances. This is the identity
+#    Terraform runs as: your user, or the service account your ADC impersonates
+#    (gcloud auth application-default login --impersonate-service-account=DEPLOY_SA).
+gcloud iam service-accounts add-iam-policy-binding   "${SA}@${PROJECT}.iam.gserviceaccount.com" --project "$PROJECT"   --member="serviceAccount:DEPLOY_SA" --role=roles/iam.serviceAccountUser
+```
+
+Then set the service account email on the Kali host in the template:
+
+```yaml
+- name: kali
+  service_account_email: kali-agent@your-project-id.iam.gserviceaccount.com
+```
+
+To rotate the key later, add a new version and the launcher picks it up on the next run (it reads
+the `latest` version):
+
+```bash
+printf '%s' 'sk-ant-NEW' > /tmp/anthropic-key
+gcloud secrets versions add anthropic-api-key --project "$PROJECT" --data-file=/tmp/anthropic-key
+shred -u /tmp/anthropic-key
+```
+
+### Running the agent
+
+SSH to the Kali host and run the launcher against a lab target:
+
+```bash
+pentestgpt-run 10.0.2.11 "Assess the Windows host for exploitable vulnerabilities."
+```
+
+The agent runs real tools against the target and spends Anthropic API credits, so use a dedicated
+key with a spend limit set in the Anthropic console, and point it only at hosts in the range.
+
+## ACE with Secret Manager
+
+The `ace_server` role (used by `gcp/splunk_windows_kali_ace_gcp`) runs ACE (Adversary Chain
+Engine) with Docker Compose on its own Ubuntu host (`ace`, 10.0.2.13). ACE's source is in a
+private repository and is not part of Attack Range. By default the role copies it from an ACE
+checkout on your machine: the SAR docker compose mounts `../../ACE` (an ACE clone beside
+`attack_range`, or `ACE_SRC_DIR` in `docker/.env`) read-only at `/ace-src`, and the role copies
+the committed tree at `ace_server_local_ref` to the host with `git archive`. No GitHub credentials
+reach the range. Alternatively, the host can clone the repo itself with a read-only deploy key
+(see below). The Anthropic key is pulled from Secret Manager by `/usr/local/sbin/ace-up` each time ACE starts and
+is never written to the repo, the range config, the build log, or ACE's `.env`.
+
+### One-time setup
+
+Clone ACE beside `attack_range` with your own GitHub access, then rebuild the SAR containers so
+the mount takes effect:
+
+```bash
+cd ~/SAR && gh repo clone OWNER/ACE-REPO ACE
+cd ~/SAR/attack_range/docker && docker compose up -d --build
+```
+
+Per GCP project, do the PentestGPT setup above first (Secret Manager API, the service account and
+`iam.serviceAccountUser`); the ACE host reuses that service account. ACE uses its own Anthropic
+key, separate from the PentestGPT key, so store it as `ace-anthropic-api-key`:
+
+```bash
+printf '%s' 'sk-ant-...' > /tmp/ace-key
+gcloud secrets create ace-anthropic-api-key --project "$PROJECT"   --replication-policy=automatic --data-file=/tmp/ace-key
+shred -u /tmp/ace-key                            # rm on macOS
+gcloud secrets add-iam-policy-binding ace-anthropic-api-key --project "$PROJECT"   --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com"   --role=roles/secretmanager.secretAccessor
+```
+
+#### Optional: clone on the host with a deploy key
+
+Only needed if you leave `ace_server_local_src` empty. Adding a deploy key needs admin on the
+ACE repo.
+
+```bash
+PROJECT=your-project-id
+SA=kali-agent
+REPO=OWNER/ACE-REPO
+
+# 1. Make a key pair with no passphrase, in a private temp dir
+KEYDIR=$(mktemp -d)
+ssh-keygen -t ed25519 -N '' -C attack-range-ace -f "$KEYDIR/id"
+
+# 2. Add the public half to the ACE repo as a read-only deploy key (needs admin on the repo;
+#    otherwise send id.pub to a repo admin to add under Settings > Deploy keys, write access off)
+gh repo deploy-key add "$KEYDIR/id.pub" --repo "$REPO" --title attack-range-ace
+
+# 3. Store the private half in Secret Manager, then delete the key files
+gcloud secrets create ace-deploy-key --project "$PROJECT"   --replication-policy=automatic --data-file="$KEYDIR/id"
+rm -rf "$KEYDIR"
+
+# 4. Let the service account read it
+gcloud secrets add-iam-policy-binding ace-deploy-key --project "$PROJECT"   --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com"   --role=roles/secretmanager.secretAccessor
+```
+
+Then set `ace_server_local_src: ""` and `ace_server_repo` (`git@github.com:OWNER/ACE-REPO.git`)
+on the `ace` host in the template.
+
+To use Cloudflare R2 for ACE's artefacts instead of the host's disk, store the R2 access key id
+and secret as `ace-r2-access-key-id` and `ace-r2-secret-access-key` (same commands and binding as
+above) and set `ace_server_s3_bucket` and `ace_server_s3_endpoint_url`.
+
+### Using ACE
+
+Over the range VPN, open `http://10.0.2.13:5173` and log in with `ace_server_admin_email` /
+`ace_server_admin_password` from the template. To deploy newer ACE code, commit or pull it in
+your local checkout and rerun the range's provisioning. On the host, restart ACE with
+`sudo systemctl restart ace` (this also picks up a rotated Anthropic key). Don't run a bare
+`docker compose up` in `/opt/ace`: it would recreate the backend without its key.
+
+## ARTEX with Secret Manager
+
+The `artex_server` role (used by `gcp/splunk_windows_kali_artex_gcp`) runs ARTEX, a self-hosted
+LLM-driven autonomous pentest platform, in Docker Compose on its own `artex` host (10.0.2.13).
+ARTEX is open source, so the VM clones the public repo and builds its images locally; nothing from
+it is shipped in the fork. It reuses the same offensive-tools Anthropic key as PentestGPT
+(`anthropic-api-key` in Secret Manager) -- follow the one-time
+[PentestGPT setup](#pentestgpt-agent-with-secret-manager) to create the secret and the service
+account, then attach that service account to the `artex` host (already wired in the template).
+
+The Anthropic key is never written to disk: `/usr/local/sbin/artex-up` fetches it from Secret
+Manager at start time and exports it into the `docker compose` environment only. `POSTGRES_PASSWORD`,
+`ARTEX_RUNNER_TOKEN` and `ARTEX_SECRET_KEY` are generated on the host under `/etc/artex` (root-only)
+and written into the root-only `.env`.
+
+### Using ARTEX
+
+Over the range VPN, open `http://10.0.2.13:8787`. On the first visit, `/setup` asks for a one-time
+setup token, then you choose the console password. Read the token on the host with:
+
+```bash
+sudo docker compose -f /opt/artex/docker-compose.yml logs artex | grep "Setup token"
+```
+
+The LLM provider is inferred from the key (anthropic); set the model in **System, LLM** or pin
+`artex_server_llm_model` in the template. Restart ARTEX with `sudo systemctl restart artex` (this
+also picks up a rotated key). Don't run a bare `docker compose up` in `/opt/artex`: it would recreate
+the `artex` container without its key. ARTEX runs real exploit tooling in per-task sandbox
+containers -- run it only inside the isolated range.
 
 ## Summary
 

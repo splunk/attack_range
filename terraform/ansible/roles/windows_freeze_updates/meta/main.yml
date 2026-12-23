@@ -1,0 +1,18 @@
+---
+galaxy_info:
+  author: SAR live-range
+  description: >-
+    Disable Windows Update on a range node to freeze its patch level, so a chosen (possibly
+    vulnerable) state is not auto-corrected for the life of a detection/purple-team range.
+  license: MIT
+  min_ansible_version: "2.12"
+  platforms:
+    - name: Windows
+      versions:
+        - all
+  galaxy_tags:
+    - windows
+    - range
+    - vulnerable
+    - telemetry
+dependencies: []

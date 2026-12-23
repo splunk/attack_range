@@ -6,7 +6,9 @@ resource "azurerm_public_ip" "router-publicip" {
   sku                 = "Standard"
 
   tags = {
-    Name = "ar-router-ip-${var.attack_range_id}"
+    Name            = "ar-router-ip-${var.attack_range_id}"
+    server_name     = "router"
+    attack_range_id = var.attack_range_id
   }
 }
 
@@ -25,7 +27,9 @@ resource "azurerm_network_interface" "router-nic" {
   }
 
   tags = {
-    Name = "ar-router-nic-${var.attack_range_id}"
+    Name            = "ar-router-nic-${var.attack_range_id}"
+    server_name     = "router"
+    attack_range_id = var.attack_range_id
   }
 }
 
@@ -58,7 +62,9 @@ resource "azurerm_linux_virtual_machine" "router" {
   }
 
   tags = {
-    Name = "ar-router-${var.attack_range_id}"
+    Name            = "ar-router-${var.attack_range_id}"
+    server_name     = "router"
+    attack_range_id = var.attack_range_id
   }
 }
 

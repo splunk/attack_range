@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Start (or refresh) ACE (managed by attack_range ace_server).
+# Pulls the Anthropic key{% if ace_server_s3_bucket %} and R2 credentials{% endif %} from GCP Secret Manager into this
+# process's environment only, then runs docker compose. The key is not written to .env or
+# any file; Docker holds it in the backend container's config (readable by root / docker group).
+set -euo pipefail
+
+cd "{{ ace_server_dir }}"
+
+ANTHROPIC_API_KEY="$(/usr/local/sbin/ace-secret "{{ ace_server_anthropic_secret }}")"
+export ANTHROPIC_API_KEY
+{% if ace_server_s3_bucket %}
+S3_ACCESS_KEY_ID="$(/usr/local/sbin/ace-secret "{{ ace_server_s3_access_key_id_secret }}")"
+S3_SECRET_ACCESS_KEY="$(/usr/local/sbin/ace-secret "{{ ace_server_s3_secret_access_key_secret }}")"
+export S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
+{% endif %}
+
+exec docker compose up -d db backend frontend "$@"

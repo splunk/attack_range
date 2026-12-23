@@ -1369,11 +1369,17 @@ class AnsibleManager:
                     f"Local role path for '{role_name}' does not exist or is not a directory: {local_path}"
                 )
                 return False
-            install_target = f"{local_path},{role_name}"
+            # ansible-galaxy cannot install from a plain directory, so copy the role into place
             self.logger.info(
                 f"Installing role '{role_name}' from local path '{local_path}' (ATTACK_RANGE_LOCAL_ROLES)"
             )
-            max_retries = 1
+            try:
+                self._stage_role_copy(local_path, role_name)
+            except (OSError, ValueError) as e:
+                self.logger.error(f"Failed to install local role '{role_name}': {e}")
+                return False
+            self.logger.info(f"Successfully installed role: {role_name}")
+            return True
         else:
             install_target = role_name
 

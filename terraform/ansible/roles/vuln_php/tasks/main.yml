@@ -1,0 +1,129 @@
+---
+# Stands up a pinned-version Apache+mod_php target on Ubuntu 22.04 via the official php Docker image.
+# The PHP runtime version is the target surface; the served app is a benign info page.
+
+- name: Assert a supported OS
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == "Debian"
+    fail_msg: "vuln_php targets Ubuntu/Debian (got {{ ansible_os_family }})."
+
+# --- Docker install (same approach as the other container roles) -----------------------------
+
+- name: Install prerequisites
+  become: true
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+    state: present
+    update_cache: true
+
+- name: Create keyrings directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Add Docker GPG key
+  become: true
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Add Docker apt repository
+  become: true
+  ansible.builtin.apt_repository:
+    repo: "deb [arch={{ 'amd64' if ansible_architecture == 'x86_64' else ansible_architecture }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+    filename: docker
+    state: present
+
+- name: Install Docker Engine
+  become: true
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+
+- name: Ensure Docker is running
+  become: true
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+# --- The target app --------------------------------------------------------------------------
+
+- name: Create app directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ vuln_php_dir }}/www"
+    state: directory
+    mode: "0755"
+
+- name: Deploy a benign PHP landing page
+  become: true
+  ansible.builtin.copy:
+    dest: "{{ vuln_php_dir }}/www/index.php"
+    mode: "0644"
+    content: |
+      <?php
+      // Benign landing page for the range's PHP target node.
+      header('Content-Type: text/html; charset=utf-8');
+      ?>
+      <!doctype html>
+      <html><head><title>Range PHP Service</title></head>
+      <body>
+        <h1>Range PHP Service</h1>
+        <p>Status: up. PHP <?php echo PHP_VERSION; ?> on <?php echo php_sapi_name(); ?>.</p>
+        <p>Server time: <?php echo date('c'); ?></p>
+      </body></html>
+
+- name: Pull the pinned PHP image
+  become: true
+  ansible.builtin.command: "docker pull php:{{ vuln_php_image_tag }}"
+  register: vuln_php_pull
+  changed_when: "'Downloaded newer image' in vuln_php_pull.stdout"
+
+- name: Run the pinned PHP+Apache container (idempotent, no extra collections)
+  become: true
+  ansible.builtin.shell: |
+    set -e
+    if [ -n "$(docker ps -q -f name=^{{ vuln_php_app_name }}$)" ]; then
+      echo "already running"
+    else
+      docker rm -f {{ vuln_php_app_name }} 2>/dev/null || true
+      docker run -d --name {{ vuln_php_app_name }} --restart unless-stopped \
+        -p {{ vuln_php_http_port }}:80 \
+        -v {{ vuln_php_dir }}/www:/var/www/html:ro \
+        php:{{ vuln_php_image_tag }}
+    fi
+  register: vuln_php_run
+  changed_when: "'already running' not in vuln_php_run.stdout"
+
+- name: Wait for the HTTP listener
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ vuln_php_http_port }}/"
+    status_code: 200
+  register: vuln_php_up
+  retries: 30
+  delay: 5
+  until: vuln_php_up.status == 200
+
+- name: Report the pinned PHP version actually running
+  become: true
+  ansible.builtin.command:
+    cmd: "docker exec {{ vuln_php_app_name }} php -r 'echo PHP_VERSION;'"
+  register: vuln_php_version
+  changed_when: false
+
+- name: Show the running PHP version
+  ansible.builtin.debug:
+    msg: "vuln_php target is serving PHP {{ vuln_php_version.stdout }} on port {{ vuln_php_http_port }}"
