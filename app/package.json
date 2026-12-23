@@ -16,11 +16,15 @@
     "node": ">=22.23.4"
   },
   "overrides": {
-    "undici": "8.12.3"
+    "undici": "8.12.3",
+    "svgo": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0"
+    }
   },
   "dependencies": {
     "astro": "^7.0.6",
-    "@astrojs/node": "^11.0.2"
+    "@astrojs/node": "^11.1.12"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",
