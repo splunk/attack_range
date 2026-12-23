@@ -15,6 +15,9 @@ terraform/ansible/roles/*
 !terraform/ansible/roles/ace_server/
 !terraform/ansible/roles/artex_server/
 !terraform/ansible/roles/vectr_server/
+!terraform/ansible/roles/vuln_php/
+!terraform/ansible/roles/vuln_iis_aspnet/
+!terraform/ansible/roles/ad_certificate_services/
 terraform/ansible/artifacts/*
 terraform/ansible/env/*
 vagrant/*vars.json

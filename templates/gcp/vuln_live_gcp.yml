@@ -1,0 +1,243 @@
+general:
+  attack_range_password: changeme123!
+  cloud_provider: gcp
+  attack_range_name: ar
+  # NOTE: these targets are intentionally weak. They are only reachable over the range VPN (private
+  # 10.0.2.0/24 behind the router); no target has a public IP. For a live-vuln range, restrict
+  # ip_whitelist to your operator IP/CIDR rather than 0.0.0.0/0 to tighten who can reach the VPN
+  # endpoint. Never expose these hosts to the internet.
+  ip_whitelist: 0.0.0.0/0
+  description: >-
+    GCP live-testing range: Windows AD (DC + DNS + AD CS/ESC1), a classic-ASP.NET IIS target, a
+    domain-joined Windows client, a pinned-version PHP/Apache target, Zeek network monitoring,
+    Kali, ARTEX, ACE, and VECTR -- telemetry into Splunk and VECTR. Detection / purple-team use in
+    an isolated lab.
+gcp:
+  project_id: cyberrange-37729
+  region: "us-east1"
+  zone: "us-east1-b"
+attack_range:
+
+# --- Telemetry hub ---------------------------------------------------------------------------
+- name: splunk
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-4"
+  ip_last_octet: 10
+  linux: true
+  user_name: ubuntu
+  roles:
+  - role: P4T12ICK.ludus_ar_splunk
+    vars:
+      ludus_ar_splunk_url: https://download.splunk.com/products/splunk/releases/10.2.2/linux/splunk-10.2.2-80b90d638de6-linux-amd64.tgz
+      ludus_ar_splunk_password: changeme123!
+  - role: P4T12ICK.ar_guacamole
+    vars:
+      ar_guacamole_password: changeme123!
+      ar_guacamole_servers:
+        - name: splunk
+          protocol: ssh
+          hostname: 10.0.2.10
+          port: 22
+          username: ubuntu
+          password: changeme123!
+        - name: dc
+          protocol: rdp
+          hostname: 10.0.2.11
+          port: 3389
+          username: Administrator
+          password: changeme123!
+        - name: iis
+          protocol: rdp
+          hostname: 10.0.2.12
+          port: 3389
+          username: Administrator
+          password: changeme123!
+        - name: win
+          protocol: rdp
+          hostname: 10.0.2.13
+          port: 3389
+          username: Administrator
+          password: changeme123!
+        - name: php
+          protocol: ssh
+          hostname: 10.0.2.14
+          port: 22
+          username: ubuntu
+          password: changeme123!
+        - name: kali
+          protocol: vnc
+          hostname: 10.0.2.16
+          port: 5901
+          password: s3cr3t!
+        - name: artex
+          protocol: ssh
+          hostname: 10.0.2.17
+          port: 22
+          username: ubuntu
+          password: changeme123!
+        - name: ace
+          protocol: ssh
+          hostname: 10.0.2.18
+          port: 22
+          username: ubuntu
+          password: changeme123!
+
+# --- Windows AD: DC + DNS + AD CS (ESC1) -----------------------------------------------------
+- name: dc
+  image_family: "windows-2022"
+  image_project: "windows-cloud"
+  instance_type: "e2-standard-2"
+  ip_last_octet: 11
+  windows: true
+  user_name: Administrator
+  roles:
+  - role: P4T12ICK.ludus_ar_windows
+    vars:
+      ludus_ar_windows_password: changeme123!
+      ludus_ar_windows_splunk_ip: 10.0.2.10
+  - role: P4T12ICK.ar_domain_controller   # AD-DS + DNS
+    vars:
+      ar_domain_controller_password: changeme123!
+  - role: ad_certificate_services          # Enterprise Root CA + ESC1 template
+    vars:
+      ad_cs_enroll_group: "Domain Users"
+
+# --- Vulnerable IIS (classic ASP.NET) target, domain-joined -----------------------------------
+- name: iis
+  image_family: "windows-2022"
+  image_project: "windows-cloud"
+  instance_type: "e2-standard-2"
+  ip_last_octet: 12
+  windows: true
+  user_name: Administrator
+  zeek_monitor: true
+  roles:
+  - role: P4T12ICK.ludus_ar_windows
+    vars:
+      ludus_ar_windows_password: changeme123!
+      ludus_ar_windows_splunk_ip: 10.0.2.10
+  - role: vuln_iis_aspnet
+    vars:
+      vuln_iis_http_port: 80
+  - role: P4T12ICK.ar_domain_join
+    vars:
+      ar_domain_join_password: changeme123!
+      ar_domain_join_domain_controller_ip: 10.0.2.11
+
+# --- Domain-joined Windows client ------------------------------------------------------------
+- name: win
+  image_family: "windows-2022"
+  image_project: "windows-cloud"
+  instance_type: "e2-standard-2"
+  ip_last_octet: 13
+  windows: true
+  user_name: Administrator
+  zeek_monitor: true
+  roles:
+  - role: P4T12ICK.ludus_ar_windows
+    vars:
+      ludus_ar_windows_password: changeme123!
+      ludus_ar_windows_splunk_ip: 10.0.2.10
+  - role: P4T12ICK.ar_domain_join
+    vars:
+      ar_domain_join_password: changeme123!
+      ar_domain_join_domain_controller_ip: 10.0.2.11
+
+# --- Vulnerable PHP/Apache target (pinned runtime) -------------------------------------------
+- name: php
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-2"
+  ip_last_octet: 14
+  linux: true
+  user_name: ubuntu
+  zeek_monitor: true
+  roles:
+  - role: vuln_php
+    vars:
+      # Pin to a tag in the affected PHP line for the scenario under test (see role README).
+      vuln_php_image_tag: "8.4.26-apache"
+
+# --- Zeek network sensor (monitors the zeek_monitor hosts above) ------------------------------
+- name: zeek
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-4"
+  ip_last_octet: 15
+  zeek: true
+  linux: true
+  user_name: ubuntu
+  roles:
+  - role: P4T12ICK.ludus_ar_zeek
+    vars:
+      ludus_ar_zeek_splunk_password: changeme123!
+      ludus_ar_zeek_splunk_ip: 10.0.2.10
+
+# --- Kali attacker box -----------------------------------------------------------------------
+- name: kali
+  # GCP has no official Kali image: start from Debian 12 and convert it with the bundled kali_bootstrap role.
+  image_family: "debian-12"
+  image_project: "debian-cloud"
+  instance_type: "e2-standard-2"
+  ip_last_octet: 16
+  linux: true
+  user_name: kali
+  roles:
+  - kali_bootstrap
+  - role: P4T12ICK.ar_kali
+    vars:
+      ar_kali_password: s3cr3t!
+      ar_kali_metasploit_rpc_password: changeme123!
+
+# --- ARTEX autonomous pentest server ---------------------------------------------------------
+- name: artex
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-4"
+  ip_last_octet: 17
+  linux: true
+  user_name: ubuntu
+  service_account_email: kali-agent@cyberrange-37729.iam.gserviceaccount.com
+  roles:
+  - role: artex_server
+    vars:
+      artex_server_anthropic_secret: anthropic-api-key
+      artex_server_gcp_project: ""
+      artex_server_version: main
+      artex_server_llm_model: claude-opus-5-5
+
+# --- ACE (Adversary Chain Engine) ------------------------------------------------------------
+- name: ace
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-4"
+  ip_last_octet: 18
+  linux: true
+  user_name: ubuntu
+  service_account_email: kali-agent@cyberrange-37729.iam.gserviceaccount.com
+  roles:
+  - role: ace_server
+    vars:
+      ace_server_local_src: /ace-src
+      ace_server_local_ref: HEAD
+      ace_server_anthropic_secret: ace-anthropic-api-key
+      ace_server_admin_email: admin@ace.range
+      ace_server_admin_password: changeme123!
+      ace_server_s3_bucket: ""
+      ace_server_s3_endpoint_url: ""
+
+# --- VECTR purple-team data hub --------------------------------------------------------------
+- name: vectr
+  image_family: "ubuntu-2204-lts"
+  image_project: "ubuntu-os-cloud"
+  instance_type: "e2-standard-4"
+  ip_last_octet: 19
+  linux: true
+  user_name: ubuntu
+  roles:
+  - role: vectr_server
+    vars:
+      vectr_server_version: "9.14.0"
+      vectr_server_hostname: "vectr.range.local"
+      vectr_server_port: 8081

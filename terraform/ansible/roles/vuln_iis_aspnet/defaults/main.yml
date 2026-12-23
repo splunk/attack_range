@@ -1,0 +1,22 @@
+---
+# vuln_iis_aspnet -- a Windows IIS + classic ASP.NET (.NET Framework) web target for a
+# detection/purple-team range.
+#
+# Installs IIS and the classic ASP.NET (.NET Framework 4.x) pipeline and serves a benign .aspx
+# page, giving the range a realistic classic-ASP.NET surface for the scenario under test
+# (NemesIIS: CVE-2026-142748, a classic-ASP.NET-under-IIS issue; ASP.NET Core is not in scope).
+# The served app is an ordinary page -- the point is the runtime/pipeline on the wire.
+#
+# Isolation: keep this host on the private range subnet behind the VPN, never internet-exposed.
+# Pair with the ludus_ar_windows role on the same node for Sysmon + Splunk forwarding, and set
+# zeek_monitor: true on the host in the template for network telemetry.
+
+vuln_iis_site_path: 'C:\inetpub\wwwroot'
+vuln_iis_http_port: 80
+vuln_iis_default_doc: default.aspx
+
+# Best-effort target fidelity: GCP's windows-2022 images ship patched to a recent level, so an
+# exactly-unpatched state for a brand-new CVE is not guaranteed by this role. Leave true to skip
+# applying further Windows Updates during provisioning (keeps the image at its as-shipped level);
+# achieving a specific pre-patch state may still require a base image/snapshot at that level.
+vuln_iis_skip_windows_update: true

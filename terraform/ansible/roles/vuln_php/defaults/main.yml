@@ -1,0 +1,24 @@
+---
+# vuln_php -- a Linux web target for a detection/purple-team range.
+#
+# Stands up Apache + mod_php at a PINNED PHP version via an official Docker tag, serving a
+# small benign PHP app. The point is the *runtime version* on the wire so the range's attacker
+# tooling (Kali/ARTEX) and sensors (Zeek/Splunk) have a realistic target and telemetry; the app
+# itself is an ordinary info page. Isolate this host -- keep it on the private range subnet behind
+# the VPN, never internet-exposed.
+
+# Pinned PHP image tag. Use an official php:<version>-apache tag in the affected line for the
+# scenario under test (PHP2Shell: CVE-2026-109618 / CVE-2026-109619, fixed in 8.5.12 / 8.4.27 /
+# 8.3.36 / 8.2.35). Docker Hub keeps old tags, so this pins the exact runtime reliably.
+# Confirm the tag exists before a build: docker manifest inspect php:8.4.26-apache
+vuln_php_image_tag: "8.4.26-apache"
+
+# Where the app and container live on the VM.
+vuln_php_dir: /opt/vuln_php
+vuln_php_app_name: vuln-php
+vuln_php_http_port: 80
+
+# Optional host-log forwarding. Left empty: host telemetry for this node comes from Zeek
+# (set zeek_monitor: true on this host in the template). Set to the Splunk indexer IP to wire a
+# Splunk Universal Forwarder for Apache/PHP logs in a later iteration (see README).
+vuln_php_splunk_ip: ""
