@@ -20,3 +20,9 @@ vuln_iis_default_doc: default.aspx
 # applying further Windows Updates during provisioning (keeps the image at its as-shipped level);
 # achieving a specific pre-patch state may still require a base image/snapshot at that level.
 vuln_iis_skip_windows_update: true
+
+# Freeze the target's patch level for the life of the range. Disables the Windows Update service,
+# sets the NoAutoUpdate policy, and blocks the medic/orchestrator services (WaaSMedicSvc, UsoSvc)
+# that silently re-enable updates on Server 2022 -- so a chosen vulnerable patch state is not
+# auto-corrected out from under the scenario. Set false to let the node receive updates normally.
+vuln_iis_disable_windows_update: true

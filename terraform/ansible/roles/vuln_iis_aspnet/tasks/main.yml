@@ -8,6 +8,39 @@
       - ansible_os_family == "Windows"
     fail_msg: "vuln_iis_aspnet targets Windows Server (got {{ ansible_os_family }})."
 
+# --- Freeze the patch level so the target surface is not auto-patched on a long-lived range ---
+- name: Freeze patch level - set the NoAutoUpdate policy
+  ansible.windows.win_regedit:
+    path: HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - { name: NoAutoUpdate, data: 1 }
+    - { name: AUOptions, data: 1 }
+  loop_control:
+    label: "{{ item.name }}"
+  when: vuln_iis_disable_windows_update | bool
+
+- name: Freeze patch level - disable and stop the Windows Update service
+  ansible.windows.win_service:
+    name: wuauserv
+    start_mode: disabled
+    state: stopped
+  when: vuln_iis_disable_windows_update | bool
+
+- name: Freeze patch level - block medic/orchestrator from re-enabling updates
+  ansible.windows.win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Services\{{ item }}
+    name: Start
+    data: 4
+    type: dword
+  loop:
+    - WaaSMedicSvc
+    - UsoSvc
+  when: vuln_iis_disable_windows_update | bool
+  failed_when: false
+
 - name: Install IIS + classic ASP.NET (.NET Framework) features
   ansible.windows.win_feature:
     name:

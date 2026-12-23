@@ -17,9 +17,13 @@ app-level backdoor.
 
 ## What it does
 
-1. Installs IIS + classic ASP.NET (.NET Framework 4.x) features and management tools.
-2. Deploys a benign `default.aspx` and makes it the default document.
-3. Opens inbound HTTP and verifies the site answers.
+1. **Freezes the patch level** (when `vuln_iis_disable_windows_update: true`): disables and stops the
+   Windows Update service, sets the `NoAutoUpdate` policy, and blocks the `WaaSMedicSvc` / `UsoSvc`
+   services that silently re-enable updates on Server 2022 — so the target surface is not
+   auto-corrected over the life of a long-running range.
+2. Installs IIS + classic ASP.NET (.NET Framework 4.x) features and management tools.
+3. Deploys a benign `default.aspx` and makes it the default document.
+4. Opens inbound HTTP and verifies the site answers.
 
 ## Variables
 
@@ -29,6 +33,7 @@ app-level backdoor.
 | `vuln_iis_site_path` | `C:\inetpub\wwwroot` | Default site root. |
 | `vuln_iis_default_doc` | `default.aspx` | The served page. |
 | `vuln_iis_skip_windows_update` | `true` | Keeps the host at its as-shipped patch level (does not apply further updates during provisioning). |
+| `vuln_iis_disable_windows_update` | `true` | Freezes the patch level for the life of the range: disables the Windows Update service + `NoAutoUpdate` policy and blocks `WaaSMedicSvc`/`UsoSvc`. Set `false` to let the node update normally. |
 
 ## Target fidelity (best-effort)
 
@@ -37,6 +42,11 @@ exactly-unpatched state for a brand-new CVE. It stands up the correct *surface* 
 ASP.NET). To reach a specific pre-patch state you will likely need a base image or snapshot captured
 at that patch level, or to remove the specific update on the host. Expect to tune this once you
 test against it — that's the "best-effort exploitable" bargain.
+
+Once you *have* reached the state you want, `vuln_iis_disable_windows_update` keeps it there:
+Windows Update won't quietly re-patch the box between test runs. (The `NoAutoUpdate` policy and the
+disabled `WaaSMedicSvc`/`UsoSvc` are the parts that actually make it stick on Server 2022 — merely
+stopping `wuauserv` is not enough, as the orchestrator will restart it.)
 
 ## Telemetry
 
