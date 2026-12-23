@@ -18,6 +18,7 @@ terraform/ansible/roles/*
 !terraform/ansible/roles/vuln_php/
 !terraform/ansible/roles/vuln_iis_aspnet/
 !terraform/ansible/roles/ad_certificate_services/
+!terraform/ansible/roles/windows_freeze_updates/
 terraform/ansible/artifacts/*
 terraform/ansible/env/*
 vagrant/*vars.json

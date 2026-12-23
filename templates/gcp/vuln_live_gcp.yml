@@ -92,6 +92,7 @@ attack_range:
   windows: true
   user_name: Administrator
   roles:
+  - role: windows_freeze_updates           # freeze patch level (reusable)
   - role: P4T12ICK.ludus_ar_windows
     vars:
       ludus_ar_windows_password: changeme123!
@@ -135,6 +136,7 @@ attack_range:
   user_name: Administrator
   zeek_monitor: true
   roles:
+  - role: windows_freeze_updates           # freeze patch level (reusable)
   - role: P4T12ICK.ludus_ar_windows
     vars:
       ludus_ar_windows_password: changeme123!
