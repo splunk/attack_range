@@ -24,6 +24,6 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",
-    "tsx": "^4.7.0"
+    "tsx": "^4.23.16"
   }
 }
